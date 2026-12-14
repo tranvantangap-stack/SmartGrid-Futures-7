@@ -66,6 +66,30 @@ Edit `config.json` to change spacing, notional per order (default 50 USDT per or
 
 Pushes and pull requests run the test suite. A successful test run verifies the local state-machine tests only; it does not prove profitability, validate your API permissions or place a Demo order.
 
+## Chạy trực tiếp trên điện thoại Android (Termux)
+
+Cách nhanh nhất hiện tại là chạy chính bot Python trên Android bằng Termux. Đây **chưa phải APK**; bot chạy trong cửa sổ Termux và điện thoại phải có mạng, không bị Android đóng ứng dụng nền.
+
+1. Cài **Termux từ F-Droid hoặc trang GitHub chính thức** (không dùng bản Play Store cũ): https://f-droid.org/packages/com.termux/ hoặc https://github.com/termux/termux-app/releases
+2. Mở Termux và chạy lần lượt:
+   ```sh
+   pkg update -y && pkg upgrade -y
+   pkg install python git -y
+   git clone https://github.com/tranvantangap-stack/SmartGrid-Futures-7.git
+   cd SmartGrid-Futures-7
+   pip install -r requirements.txt
+   chmod +x run_android.sh
+   ```
+3. Trước khi chạy, kiểm tra tài khoản Binance Futures **Demo** đã bật Hedge Mode, không còn vị thế BTCUSDT đang mở, và API key chỉ có quyền Futures trading (tắt quyền rút tiền).
+4. Chạy:
+   ```sh
+   ./run_android.sh
+   ```
+   Nhập Demo API Key và Secret khi được hỏi. Secret sẽ không hiện trên màn hình và launcher không ghi khóa vào file. Không gửi khóa cho bất kỳ ai.
+5. Để bot tiếp tục chạy khi màn hình tắt, mở một phiên Termux khác và chạy `termux-wake-lock` (cài thêm Termux:API nếu lệnh chưa có). Tắt tối ưu pin cho Termux trong cài đặt Android. Để dừng bot, quay lại cửa sổ đang chạy và nhấn Ctrl+C; sau đó kiểm tra vị thế Demo trên Binance.
+
+**Quan trọng:** Termux có thể bị Android hoặc hệ thống tiết kiệm pin dừng; đây không phải máy chủ 24/7. Ban đầu hãy chạy Demo dưới sự giám sát và xác nhận vị thế trên Binance. Bot tự gọi đóng vị thế khi dừng bình thường, nhưng mất mạng hoặc Android buộc dừng đột ngột có thể khiến vị thế còn mở. Không chạy bản Live.
+
 ## Android APK
 
 If the separate **Build Android APK** workflow is present in the Actions tab, it builds the app interface. The Python bot in this repository is a PC/VPS process; a successful APK build does not mean this Python bot is embedded in or running inside that APK.
