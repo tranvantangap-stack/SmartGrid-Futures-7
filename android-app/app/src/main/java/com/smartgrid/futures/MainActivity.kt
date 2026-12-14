@@ -398,7 +398,8 @@ class MainActivity : Activity() {
         private fun level(price: BigDecimal): Int {
             val pct = price.divide(anchor, 12, RoundingMode.HALF_UP)
                 .subtract(BigDecimal.ONE).multiply(BigDecimal("100"))
-            return pct.divide(cfg.stepPct, 0, RoundingMode.FLOOR).toInt()
+            val rounding = if (pct.signum() < 0) RoundingMode.CEILING else RoundingMode.FLOOR
+            return pct.divide(cfg.stepPct, 0, rounding).toInt()
         }
 
         fun closeCycle(reason: String) {
