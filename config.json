@@ -1,6 +1,6 @@
 {
   "step_pct": "0.1",
-  "order_usdt": "5",
+  "order_usdt": "50",
   "leverage": 1,
   "poll_seconds": 2,
   "max_orders_per_cycle": 10,
