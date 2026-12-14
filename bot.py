@@ -25,6 +25,10 @@ class BinanceDemo:
         self.min_qty = D(market_lot["minQty"])
         min_filter = self.filters.get("MIN_NOTIONAL", {})
         self.min_notional = D(min_filter.get("notional", min_filter.get("minNotional", "0")))
+        # Apply a conservative BTCUSDT notional floor if the Demo exchangeInfo
+        # does not expose a MIN_NOTIONAL filter.
+        if self.min_notional == 0:
+            self.min_notional = D("50")
 
     def public(self, method, path, params=None):
         r = self.s.request(method, BASE_URL + path, params=params, timeout=15)
