@@ -73,7 +73,7 @@ class MainActivity : Activity() {
         if(prefs==null) append("LƯU Ý: không thể lưu API an toàn trên thiết bị này; không nhập API cho đến khi sửa được lưu trữ mã hóa.")
     }
 
-    private fun field(h:String)=EditText(this).apply { hint=h; textSize=14f; singleLine=true; setPadding(12,8,12,8) }
+    private fun field(h:String)=EditText(this).apply { hint=h; textSize=14f; isSingleLine=true; setPadding(12,8,12,8) }
     private fun securePrefs(): SharedPreferences {
         val mk=MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         return EncryptedSharedPreferences.create(this,"smartgrid_secure",mk,EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
@@ -114,7 +114,7 @@ class MainActivity : Activity() {
             try {
                 withContext(Dispatchers.IO) { a.prepare(cfg.leverage) }
                 val existing=withContext(Dispatchers.IO) { a.positions() }
-                require(existing.isEmpty()) { "Đang có vị thế BTCUSDT. Hãy đóng thủ công trước khi chạy bot." }
+                require(existing.length()==0) { "Đang có vị thế BTCUSDT. Hãy đóng thủ công trước khi chạy bot." }
                 val engine=GridEngine(a,cfg) { msg -> runOnUiThread { append(msg) } }
                 withContext(Dispatchers.IO) { engine.start() }
                 status.text="Bot Demo đang chạy"
