@@ -20,8 +20,11 @@ class BinanceDemo:
         self.exchange = self.public("GET", "/fapi/v1/exchangeInfo")
         self.symbol_info = next(x for x in self.exchange["symbols"] if x["symbol"] == SYMBOL)
         self.filters = {x["filterType"]: x for x in self.symbol_info["filters"]}
-        self.step = D(self.filters["LOT_SIZE"]["stepSize"])
-        self.min_qty = D(self.filters["LOT_SIZE"]["minQty"])
+        market_lot = self.filters.get("MARKET_LOT_SIZE", self.filters["LOT_SIZE"])
+        self.step = D(market_lot["stepSize"])
+        self.min_qty = D(market_lot["minQty"])
+        min_filter = self.filters.get("MIN_NOTIONAL", {})
+        self.min_notional = D(min_filter.get("notional", min_filter.get("minNotional", "0")))
 
     def public(self, method, path, params=None):
         r = self.s.request(method, BASE_URL + path, params=params, timeout=15)
@@ -55,6 +58,11 @@ class BinanceDemo:
         self.signed("POST", "/fapi/v1/leverage", {"symbol": SYMBOL, "leverage": leverage})
 
     def quantity_for_notional(self, notional, price):
+        if D(notional) < self.min_notional:
+            raise RuntimeError(
+                f"Requested order is {notional} USDT, but Binance Demo BTCUSDT minimum notional is "
+                f"{self.min_notional} USDT. Increase order_usdt in config.json or use a symbol with a lower minimum."
+            )
         raw = D(notional) / price
         qty = (raw / self.step).to_integral_value(rounding=ROUND_DOWN) * self.step
         if qty < self.min_qty:
