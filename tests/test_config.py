@@ -1,4 +1,6 @@
 import unittest
+import json
+import tempfile
 from decimal import Decimal
 
 from bot import GridBot, load_config
@@ -95,7 +97,15 @@ class GridBotTests(unittest.TestCase):
 
     def test_config_defaults_and_leverage_guard(self):
         cfg = load_config(None)
-        self.assertEqual(cfg["order_usdt"], "5")
+        self.assertEqual(cfg["order_usdt"], "50")
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as f:
+            json.dump({"order_usdt": "75"}, f)
+            custom_path = f.name
+        try:
+            self.assertEqual(load_config(custom_path)["order_usdt"], "75")
+        finally:
+            import os
+            os.unlink(custom_path)
         self.assertEqual(cfg["leverage"], 1)
 
 
