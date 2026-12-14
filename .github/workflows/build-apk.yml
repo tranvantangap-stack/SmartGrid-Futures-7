@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "android_app/**"
+      - "main.py"
       - "bot.py"
       - "config.json"
       - "requirements.txt"
