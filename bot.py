@@ -130,6 +130,9 @@ class GridBot:
         self.api.sync_time()
         self.api.ensure_hedge()
         self.api.set_leverage(int(self.cfg["leverage"]))
+        existing = self.api.positions()
+        if existing:
+            raise RuntimeError("Existing BTCUSDT positions detected. Close them manually in Demo Futures before starting this bot; it will not add to unknown positions.")
         self.reset(self.api.price())
         logging.info("DEMO ONLY | BTCUSDT | step=%s%% | order=%s USDT", self.cfg["step_pct"], self.cfg["order_usdt"])
         while not STOP:
