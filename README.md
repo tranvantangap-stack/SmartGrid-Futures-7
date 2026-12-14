@@ -16,7 +16,7 @@ This is a literal, mechanical interpretation of the examples. It is not a predic
 
 ## Important: BTCUSDT minimum order size
 
-Binance announced that the minimum notional for BTCUSDT USDⓈ-M perpetual orders changed to **50 USDT** effective 14 April 2026. A 5 USDT notional order is therefore expected to be rejected on the live contract. The bot reads the Demo Futures `exchangeInfo` filter and blocks orders below the Demo minimum; it will not silently increase the requested size. Leverage changes required margin, not the order's notional value.
+Binance announced that the minimum notional for BTCUSDT USDⓈ-M perpetual orders changed to **50 USDT** effective 14 April 2026. The default order size in this project is 50 USDT per order. You can change it in `config.json`; the bot checks the Demo exchange minimum before every order. The bot reads the Demo Futures `exchangeInfo` filter and blocks orders below the Demo minimum; it will not silently increase the requested size. Leverage changes required margin, not the order's notional value.
 
 Official Binance notice: https://www.binance.com/en-AU/support/announcement/detail/10999fd17dc045de801c0c78ab29e6fc
 Official Futures filter documentation: https://developers.binance.me/en/docs/products/derivatives-trading-usds-futures/common-definition
@@ -50,14 +50,14 @@ export BINANCE_DEMO_API_SECRET="your_demo_secret"
 python bot.py
 ```
 
-Edit `config.json` to change spacing, notional per order, leverage, polling interval, maximum entries per cycle and the cycle-loss brake. Demo leverage is capped at 5x in this version.
+Edit `config.json` to change spacing, notional per order (default 50 USDT per order), leverage, polling interval, maximum entries per cycle and the cycle-loss brake. For example, set `"order_usdt": "100"` to use 100 USDT per order. Demo leverage is capped at 5x in this version.
 
 ## Safety and limitations
 
 - Use Demo credentials only. The code uses `demo-fapi.binance.com` and never the live Futures host.
 - At startup, the bot refuses to run if it finds existing BTCUSDT positions. Close those positions manually first.
 - The bot requires Hedge Mode because it holds LONG and SHORT simultaneously.
-- If the configured 5 USDT order is below the Demo minimum, the bot stops before placing the initial orders. Do not raise the amount unless you understand the larger exposure and have deliberately chosen to do so.
+- The default is 50 USDT per order. If you lower it below the Demo minimum, the bot stops before placing the initial orders. The value is editable in `config.json`; the bot never silently increases it.
 - The cycle-loss brake is based on unrealized PnL and cannot guarantee a particular exit price.
 - A network interruption during a market order can still require manual reconciliation. Check the Demo positions and order history after any unexpected stop.
 - GitHub Actions runs offline unit tests only. It is not a 24/7 trading server and does not submit orders. To trade continuously, run the bot on a PC or VPS that stays on.
