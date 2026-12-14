@@ -128,7 +128,6 @@ class SmartGridApp(App):
         self.worker = None
         self.test_worker = None
         self.root_widget = Builder.load_string(KV)
-        self.root_widget.__class__ = Root
         self.key_path = Path(self.user_data_dir) / "api_key.json"
         self.load_key()
         self.log_handler = QueueLogHandler(self.log_queue)
@@ -210,7 +209,9 @@ class SmartGridApp(App):
                 os.environ["BINANCE_DEMO_API_KEY"] = key
                 os.environ["BINANCE_DEMO_API_SECRET"] = secret
                 Clock.schedule_once(lambda _dt: self.set_status("BOT ĐANG CHẠY • chỉ Futures Demo"), 0)
-                trading_bot.main_from_app(str(cfg_path))
+                cfg = trading_bot.load_config(str(cfg_path))
+                api = trading_bot.BinanceDemo(key, secret)
+                trading_bot.GridBot(api, cfg).run()
             except Exception as exc:
                 msg = str(exc)
                 Clock.schedule_once(lambda _dt, m=msg: self.set_status("Bot dừng do lỗi: " + m), 0)
