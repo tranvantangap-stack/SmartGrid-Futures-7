@@ -156,10 +156,15 @@ class GridBot:
                         self.open("SELL", "SHORT", price, "down-cross -1"); self.visited.add(-1)
                     if level <= -2 and -2 not in self.visited and self.orders < cap:
                         self.open("SELL", "SHORT", price, "down-cross -2"); self.visited.add(-2)
-                    if level >= 3:
-                        self.phase = "EXTENDED_UP"; self.visited.add(3)
-                    elif level <= -3:
-                        self.phase = "EXTENDED_DOWN"; self.visited.add(-3)
+                    if level >= 3 or level <= -3:
+                        logging.warning("Outer level +/-3 reached; closing the full cycle.")
+                        self.api.close_all()
+                        self.reset(self.api.price())
+                        continue
+                    elif level >= 2:
+                        self.phase = "EXTENDED_UP"
+                    elif level <= -2:
+                        self.phase = "EXTENDED_DOWN"
 
                 elif self.phase == "EXTENDED_UP":
                     if level <= 0 and "revS0" not in self.visited and self.orders < cap:
