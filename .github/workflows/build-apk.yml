@@ -34,6 +34,14 @@ jobs:
           python3 -m pip install --user --upgrade pip setuptools wheel
           python3 -m pip install --user "Cython<3" buildozer
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Bootstrap Android SDK and NDK
+        run: |
+          buildozer android debug || true
+      - name: Install stable Android SDK packages
+        run: |
+          SDKMANAGER=$(find "$HOME/.buildozer/android/platform/android-sdk" -type f -name sdkmanager | head -n 1)
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - name: Build debug APK
         run: buildozer android debug
       - name: Upload APK
