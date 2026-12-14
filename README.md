@@ -39,3 +39,11 @@ Edit config.json to change spacing, order size, leverage, polling interval, orde
 
 ## GitHub
 GitHub Actions runs unit tests only. It is not a persistent 24/7 trading server; the workflow does not connect to Binance or place orders. Run the process on a PC/VPS you control. Test only on Demo and verify order fills, fees and funding. A loss brake is not a guaranteed execution price.
+
+
+## Android APK (Demo)
+The Android app is a Kivy interface for entering the Demo API credentials, checking the connection, and starting/stopping the existing BTCUSDT bot. It stores the API Key in the app's private data directory; the API Secret is not saved and must be entered again after reopening the app. The bot runs only while the app process remains active; this build is not a guaranteed background/24-hour service.
+
+To build: open GitHub Actions → **Build Android APK** → **Run workflow**. When the run completes successfully, open the run's Artifacts section and download **SmartGrid-Futures-7-Demo-APK**. This is a debug APK for testing, not a Play Store release.
+
+Safety: use only Binance Futures Demo credentials with Futures trading permission. Never enable withdrawals. The app targets the hard-coded Demo API host and must not be used with live credentials.
