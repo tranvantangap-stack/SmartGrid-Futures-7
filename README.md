@@ -12,6 +12,9 @@ Indicator-free BTCUSDT grid/reversal bot. The endpoint is hard-coded to Binance 
 
 This is a mechanical interpretation of the described examples, not a claim of positive expectancy. Fees, funding, slippage, liquidation and repeated oscillations can cause losses.
 
+## Minimum order size warning
+Binance announced a 50 USDT minimum notional for BTCUSDT USDⓈ-M perpetual orders effective 14 April 2026. The Demo environment can have its own live exchange filters; this bot reads the Demo exchangeInfo at startup and refuses to submit an order if the configured 5 USDT is below the current minimum. If it refuses, do not assume a 5 USDT BTCUSDT order is possible; check the live Demo filter and adjust order_usdt only if you explicitly accept the larger order size. See the official Binance notice: https://www.binance.com/en-AE/support/announcement/detail/10999fd17dc045de801c0c78ab29e6fc
+
 ## Requirements
 - Python 3.10+
 - Binance USD-M Futures Demo API key/secret
