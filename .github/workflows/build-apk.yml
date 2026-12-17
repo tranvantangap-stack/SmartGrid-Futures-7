@@ -46,11 +46,13 @@ jobs:
           set -euxo pipefail
           SDK="$HOME/.buildozer/android/platform/android-sdk"
           mkdir -p "$SDK"
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-6514223_latest.zip -O /tmp/android-commandlinetools.zip
-          unzip -q /tmp/android-commandlinetools.zip -d "$SDK"
           SDKMANAGER="$SDK/tools/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-6514223_latest.zip -O /tmp/android-commandlinetools.zip
+            unzip -q /tmp/android-commandlinetools.zip -d "$SDK"
+          fi
           test -x "$SDKMANAGER"
-          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses
+          "$SDKMANAGER" --sdk_root="$SDK" --licenses < <(yes)
           "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           test -x "$SDK/build-tools/35.0.0/aidl"
       - name: Install Buildozer
