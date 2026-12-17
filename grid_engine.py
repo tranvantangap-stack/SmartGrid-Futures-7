@@ -28,7 +28,7 @@ def default_config():
         "poll_seconds": 2,
         "scan_seconds": 60,
         "direction_timeframes": ["1m", "5m", "30m", "4h"],
-        "require_all_timeframes_agree": True,
+        "require_all_timeframes_agree": False,
         "level_amounts": {
             **{f"+{i}": "50" for i in range(1, 21)},
             **{f"-{i}": "50" for i in range(1, 21)},
