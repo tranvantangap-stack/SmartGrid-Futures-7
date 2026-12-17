@@ -120,7 +120,8 @@ class DualGridTests(unittest.TestCase):
                 return [[0, "100", "101", "99", close]] * 3
         def fake_sleep(seconds):
             clock[0] += seconds
-        scanner = DirectionScanner(ScanAPI(), self.cfg)
+        strict_cfg = dict(self.cfg, require_all_timeframes_agree=True)
+        scanner = DirectionScanner(ScanAPI(), strict_cfg)
         with patch("grid_engine.time.monotonic", side_effect=lambda: clock[0]), patch("grid_engine.time.sleep", side_effect=fake_sleep):
             direction, details = scanner.scan()
         self.assertIsNone(direction)
