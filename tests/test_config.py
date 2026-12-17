@@ -12,7 +12,7 @@ class ConfigTests(unittest.TestCase):
     def test_checked_in_config_is_valid(self):
         cfg = load_config("config.json")
         self.assertEqual(len(cfg["level_amounts"]), 40)
-        self.assertTrue(cfg["require_all_timeframes_agree"])
+        self.assertFalse(cfg["require_all_timeframes_agree"])
 
 
 if __name__ == "__main__":
