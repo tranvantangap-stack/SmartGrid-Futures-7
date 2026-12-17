@@ -15,6 +15,7 @@ class FakeAPI:
     def __init__(self):
         self.open_qty = {"LONG": Decimal("0"), "SHORT": Decimal("0")}
         self.orders = []
+        self.close_limit = None
 
     def quantity(self, notional, price):
         return Decimal(str(notional)) / Decimal(str(price))
@@ -27,6 +28,8 @@ class FakeAPI:
 
     def close_side(self, position_side, quantity, client_id):
         qty = min(Decimal(str(quantity)), self.open_qty[position_side])
+        if self.close_limit is not None:
+            qty = min(qty, self.close_limit)
         self.open_qty[position_side] -= qty
         self.orders.append(("CLOSE", position_side, qty, client_id))
         return {"executedQty": str(qty), "avgPrice": "100"}
@@ -149,6 +152,16 @@ class DualGridTests(unittest.TestCase):
         self.assertEqual(self.bot.level_price(-1), Decimal("50"))
         self.assertEqual(self.bot.level_price(1), Decimal("200"))
         self.assertGreater(self.bot.level_price(-20), Decimal("0"))
+
+    def test_partial_global_close_persists_reconciled_remaining_quantity(self):
+        self.bot.start_cycle("LONG", Decimal("100"), {"1m": "LONG"})
+        self.api.close_limit = Decimal("0.5")
+        with self.assertRaises(RuntimeError):
+            self.bot.close_all_bot_positions()
+        saved = json.loads(Path(self.cfg["state_file"]).read_text(encoding="utf-8"))
+        self.assertEqual(Decimal(saved["lots"][0]["remaining_qty"]), Decimal("0.5"))
+        self.bot.state = saved
+        self.bot.reconcile()
 
     def test_global_close_marks_virtual_lots_flat_and_removes_state(self):
         self.bot.start_cycle("SHORT", Decimal("100"), {"1m": "SHORT"})
