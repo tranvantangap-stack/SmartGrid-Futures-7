@@ -22,6 +22,15 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Cache Android build toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            .buildozer
+            ~/.buildozer/android/platform/android-sdk
+          key: android-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}-sdk35
+          restore-keys: |
+            android-${{ runner.os }}-
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -44,15 +53,6 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses
           "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           test -x "$SDK/build-tools/35.0.0/aidl"
-      - name: Cache Android build toolchain
-        uses: actions/cache@v4
-        with:
-          path: |
-            .buildozer
-            ~/.buildozer/android/platform/android-sdk
-          key: android-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}-sdk35
-          restore-keys: |
-            android-${{ runner.os }}-
       - name: Install Buildozer
         run: |
           python3 -m pip install --user --upgrade pip setuptools wheel
