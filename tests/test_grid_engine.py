@@ -1,0 +1,113 @@
+import json
+import tempfile
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+from grid_engine import DualGridBot, default_config, load_config
+
+
+class FakeAPI:
+    qty_step = Decimal("0.001")
+
+    def __init__(self):
+        self.open_qty = {"LONG": Decimal("0"), "SHORT": Decimal("0")}
+        self.orders = []
+
+    def quantity(self, notional, price):
+        return Decimal(str(notional)) / Decimal(str(price))
+
+    def market(self, side, position_side, quantity, client_id):
+        qty = Decimal(str(quantity))
+        self.open_qty[position_side] += qty if side == "BUY" else -qty
+        self.orders.append((side, position_side, qty, client_id))
+        return {"executedQty": str(qty), "avgPrice": "100"}
+
+    def close_side(self, position_side, quantity, client_id):
+        qty = min(Decimal(str(quantity)), self.open_qty[position_side])
+        self.open_qty[position_side] -= qty
+        self.orders.append(("CLOSE", position_side, qty, client_id))
+        return {"executedQty": str(qty), "avgPrice": "100"}
+
+    def positions(self):
+        return [
+            {"positionSide": side, "positionAmt": str(qty)}
+            for side, qty in self.open_qty.items() if qty > 0
+        ]
+
+    def pnl(self):
+        return Decimal("0")
+
+
+class DualGridTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.cfg = default_config()
+        self.cfg.update({
+            "step_pct": "1",
+            "level0_amount_usdt": "100",
+            "max_total_exposure_usdt": "10000",
+            "state_file": str(Path(self.temp.name) / "state.json"),
+        })
+        self.api = FakeAPI()
+        self.bot = DualGridBot(self.api, self.cfg)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_initial_level_zero_opens_only_one_direction(self):
+        self.bot.start_cycle("LONG", Decimal("100"), {"1m": "LONG"})
+        self.assertEqual(len(self.api.orders), 1)
+        self.assertEqual(self.api.orders[0][1], "LONG")
+        self.assertEqual(self.bot.state["consumed"], ["0"])
+
+    def test_long_grid_and_opposite_short_activation(self):
+        self.bot.start_cycle("LONG", Decimal("100"), {"1m": "LONG"})
+        self.bot.process_entries(2, Decimal("102"))
+        self.assertIn("1", self.bot.state["consumed"])
+        self.assertIn("2", self.bot.state["consumed"])
+        self.bot.process_entries(-2, Decimal("98"))
+        self.assertIn("SHORT", self.bot.state["active_sides"])
+        self.assertIn("-1", self.bot.state["consumed"])
+        self.assertIn("-2", self.bot.state["consumed"])
+
+    def test_short_grid_and_opposite_long_activation(self):
+        self.bot.start_cycle("SHORT", Decimal("100"), {"1m": "SHORT"})
+        self.bot.process_entries(-2, Decimal("98"))
+        self.bot.process_entries(2, Decimal("102"))
+        self.assertIn("LONG", self.bot.state["active_sides"])
+        self.assertIn("+1", self.bot.state["consumed"])
+        self.assertIn("+2", self.bot.state["consumed"])
+
+    def test_two_step_take_profit_then_return_to_entry_level(self):
+        self.bot.start_cycle("LONG", Decimal("100"), {"1m": "LONG"})
+        lot = self.bot.state["lots"][0]
+        self.bot.process_take_profit(Decimal("101.99"))
+        self.assertFalse(lot["armed"])
+        self.bot.process_take_profit(Decimal("102"))
+        self.assertTrue(lot["armed"])
+        self.bot.process_take_profit(Decimal("100"))
+        self.assertEqual(Decimal(lot["remaining_qty"]), Decimal("0"))
+        # Level zero remains consumed; a closed level cannot re-enter this cycle.
+        self.bot.submit_entry(0, "LONG", Decimal("100"))
+        self.assertEqual(len(self.api.orders), 2)  # one entry + one close
+
+    def test_global_close_marks_virtual_lots_flat_and_removes_state(self):
+        self.bot.start_cycle("SHORT", Decimal("100"), {"1m": "SHORT"})
+        self.bot.close_all_bot_positions()
+        self.assertFalse(Path(self.cfg["state_file"]).exists())
+        self.assertEqual(self.api.open_qty["SHORT"], Decimal("0"))
+
+    def test_config_has_40_independent_amounts_and_rejects_bad_step(self):
+        cfg = default_config()
+        self.assertEqual(len(cfg["level_amounts"]), 40)
+        cfg["step_pct"] = "0.001"
+        path = Path(self.temp.name) / "bad.json"
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_config(str(path))
+
+
+if __name__ == "__main__":
+    import json
+    unittest.main()
