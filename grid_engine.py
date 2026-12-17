@@ -58,6 +58,8 @@ def load_config(path):
         raise ValueError("level0_amount_usdt must be positive.")
     if D(cfg["max_total_exposure_usdt"]) <= 0:
         raise ValueError("max_total_exposure_usdt must be positive.")
+    if D(cfg["global_take_profit_usdt"]) <= 0 or D(cfg["global_stop_loss_usdt"]) <= 0:
+        raise ValueError("Global TP and SL thresholds must be positive.")
     if len(cfg["level_amounts"]) != 40:
         raise ValueError("level_amounts must contain exactly 40 values (+1..+20 and -1..-20).")
     for i in range(1, 21):
@@ -233,7 +235,25 @@ class DualGridBot:
         return self.cfg["level0_amount_usdt"] if level == 0 else self.cfg["level_amounts"][f"{level:+d}"]
 
     def total_open_notional(self):
-        return sum((D(x["notional"]) for x in self.state["lots"] if D(x["remaining_qty"]) > 0), D("0"))
+        total = D("0")
+        for lot in self.state["lots"]:
+            original = D(lot["quantity"])
+            remaining = D(lot["remaining_qty"])
+            if original > 0 and remaining > 0:
+                total += D(lot["notional"]) * remaining / original
+        return total
+
+    def cycle_pnl(self):
+        return self.api.pnl() + D(self.state.get("realized_pnl_estimate", "0"))
+
+    def add_realized_estimate(self, lot, quantity, exit_price):
+        entry = D(lot["entry_price"])
+        exit_price = D(exit_price or entry)
+        qty = D(quantity)
+        gross = (exit_price - entry) * qty if lot["side"] == "LONG" else (entry - exit_price) * qty
+        self.state["realized_pnl_estimate"] = str(
+            D(self.state.get("realized_pnl_estimate", "0")) + gross
+        )
 
     def submit_entry(self, level, direction, price):
         key = "0" if level == 0 else f"{level:+d}"
@@ -279,6 +299,7 @@ class DualGridBot:
         executed = D(result.get("executedQty", "0"))
         if executed <= 0:
             raise RuntimeError("TP close was not confirmed; stopping for reconciliation.")
+        self.add_realized_estimate(lot, executed, result.get("avgPrice", lot["entry_price"]))
         lot["remaining_qty"] = str(max(D("0"), remaining - executed))
         self.save()
         logging.info("TAKE PROFIT level=%+d closed=%s remaining=%s", lot["level"], executed, lot["remaining_qty"])
@@ -308,7 +329,8 @@ class DualGridBot:
         self.state = {
             "version": 2, "anchor": str(anchor), "initial_direction": direction,
             "active_sides": [direction], "consumed": [],
-            "lots": [], "signal": details, "started_at": int(time.time()),
+            "lots": [], "realized_pnl_estimate": "0",
+            "signal": details, "started_at": int(time.time()),
         }
         self.save()
         self.submit_entry(0, direction, anchor)
@@ -384,8 +406,8 @@ class DualGridBot:
         while not STOP:
             try:
                 price = self.api.price()
-                pnl = self.api.pnl()
-                logging.info("price=%s pnl=%s direction=%s", price, pnl, self.state["initial_direction"])
+                pnl = self.cycle_pnl()
+                logging.info("price=%s cyclePnL_est=%s direction=%s", price, pnl, self.state["initial_direction"])
                 if pnl >= D(self.cfg["global_take_profit_usdt"]):
                     logging.warning("Global take-profit reached. Stopping new entries.")
                     self.close_all_bot_positions()
@@ -421,9 +443,15 @@ class DualGridBot:
                 executed = D(result.get("executedQty", "0"))
                 if executed < qty:
                     raise RuntimeError(f"Partial final {side} close ({executed}/{qty}); state retained for reconciliation.")
+                exit_price = D(result.get("avgPrice", "0"))
+                remaining_to_allocate = executed
                 for lot in self.state["lots"]:
-                    if lot["side"] == side:
-                        lot["remaining_qty"] = "0"
+                    if lot["side"] == side and remaining_to_allocate > 0:
+                        lot_qty = D(lot["remaining_qty"])
+                        allocated = min(lot_qty, remaining_to_allocate)
+                        self.add_realized_estimate(lot, allocated, exit_price)
+                        lot["remaining_qty"] = str(lot_qty - allocated)
+                        remaining_to_allocate -= allocated
         self.save()
         self.reconcile()
         self.state_path.unlink(missing_ok=True)
