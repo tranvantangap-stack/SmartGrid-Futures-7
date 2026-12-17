@@ -39,7 +39,7 @@ This branch contains the V2 implementation in progress. It is restricted to Bina
 
 - `step_pct`: 0.01 through 100.
 - `level0_amount_usdt`: initial level 0 amount.
-- `level_amounts`: exactly 40 independent amounts named +1..+20 and -1..-20.
+- `level_amounts`: exactly 40 independent per-order notionals named +1..+20 and -1..-20. These USDT values are order notional, not isolated margin; leverage changes the required margin.
 - `max_total_exposure_usdt`: maximum open notional tracked by the bot.
 - `global_take_profit_usdt` and `global_stop_loss_usdt`: shared unrealized-PnL thresholds.
 - `leverage`: limited to 1x–5x in this Demo implementation.
