@@ -177,6 +177,16 @@ class DualGridTests(unittest.TestCase):
         path.write_text(json.dumps(cfg), encoding="utf-8")
         with self.assertRaises(ValueError):
             load_config(str(path))
+        cfg = default_config()
+        cfg["level_amounts"]["+1"] = "5.99"
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_config(str(path))
+        cfg = default_config()
+        cfg["level0_amount_usdt"] = "5.99"
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_config(str(path))
 
 
 if __name__ == "__main__":
