@@ -113,6 +113,7 @@ KV = """
             text_size: self.width, None
             halign: "left"
             valign: "top"
+Root:
 """
 
 class Root(BoxLayout):
