@@ -27,29 +27,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             git zip unzip openjdk-17-jdk python3-pip \
-            autoconf libtool pkg-config zlib1g-dev \
+            autoconf libtool libltdl-dev pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev libtinfo5 \
             cmake libffi-dev libssl-dev
+      - name: Cache Android build toolchain
+        uses: actions/cache@v4
+        with:
+          path: .buildozer
+          key: android-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            android-${{ runner.os }}-
       - name: Install Buildozer
         run: |
           python3 -m pip install --user --upgrade pip setuptools wheel
           python3 -m pip install --user "Cython<3" buildozer
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Bootstrap Android SDK and NDK
-        run: |
-          buildozer android debug || true
-      - name: Install stable Android SDK packages
-        run: |
-          SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
-          SDKMANAGER=$(find "$SDK_ROOT" -type f -name sdkmanager | head -n 1)
-          test -n "$SDKMANAGER"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-            "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - name: Build debug APK
-        run: buildozer android debug
+        env:
+          ANDROID_ACCEPT_SDK_LICENSE: "1"
+        run: buildozer -v android debug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
