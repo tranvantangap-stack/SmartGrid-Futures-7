@@ -455,8 +455,6 @@ class DualGridBot:
             if qty > 0:
                 result = self.api.close_side(side, qty, ("sg7stop" + uuid.uuid4().hex[:20])[:36])
                 executed = D(result.get("executedQty", "0"))
-                if executed < qty:
-                    raise RuntimeError(f"Partial final {side} close ({executed}/{qty}); state retained for reconciliation.")
                 exit_price = D(result.get("avgPrice", "0"))
                 remaining_to_allocate = executed
                 for lot in self.state["lots"]:
@@ -466,6 +464,9 @@ class DualGridBot:
                         self.add_realized_estimate(lot, allocated, exit_price)
                         lot["remaining_qty"] = str(lot_qty - allocated)
                         remaining_to_allocate -= allocated
+                self.save()
+                if executed < qty:
+                    raise RuntimeError(f"Partial final {side} close ({executed}/{qty}); updated state retained for safe recovery.")
         self.save()
         self.reconcile()
         self.state_path.unlink(missing_ok=True)
