@@ -87,8 +87,8 @@ def load_config(path):
         raise ValueError("Demo leverage is limited to 1x–5x.")
     if float(cfg["poll_seconds"]) < 1 or int(cfg["scan_seconds"]) != 60:
         raise ValueError("poll_seconds must be >= 1 and scan_seconds must equal 60.")
-    if D(cfg["level0_amount_usdt"]) <= 0:
-        raise ValueError("level0_amount_usdt must be positive.")
+    if D(cfg["level0_amount_usdt"]) < D("6"):
+        raise ValueError("level0_amount_usdt must be at least 6 USDT.")
     if D(cfg["max_total_exposure_usdt"]) <= 0:
         raise ValueError("max_total_exposure_usdt must be positive.")
     if D(cfg["global_take_profit_usdt"]) <= 0 or D(cfg["global_stop_loss_usdt"]) <= 0:
@@ -97,8 +97,8 @@ def load_config(path):
         raise ValueError("level_amounts must contain exactly 40 values (+1..+20 and -1..-20).")
     for i in range(1, 21):
         for key in (f"+{i}", f"-{i}"):
-            if key not in cfg["level_amounts"] or D(cfg["level_amounts"][key]) <= 0:
-                raise ValueError(f"Missing or invalid level amount: {key}")
+            if key not in cfg["level_amounts"] or D(cfg["level_amounts"][key]) < D("6"):
+                raise ValueError(f"Missing or invalid level amount (minimum 6 USDT): {key}")
     return cfg
 
 
