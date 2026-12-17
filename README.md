@@ -17,7 +17,7 @@ This branch contains the V2 implementation in progress. It is restricted to Bina
 - Binance Hedge Mode is required.
 - Binance aggregates same-side entries into a single position. The bot maintains a virtual per-fill ledger and reconciles aggregate exchange quantities before entries and closes. It cannot designate exchange-side FIFO lots individually; the ledger tracks the quantity assigned to each entry.
 - Market orders are used when a level is crossed. In a fast price gap, the actual fill may differ from the theoretical grid price; TP is therefore based on the actual fill price.
-- Global PnL currently uses exchange unrealized PnL. Realized PnL, fees and funding are not yet fully combined into the cycle-level PnL display/guard.
+- The shared cycle TP/SL combines exchange unrealized PnL with a locally estimated realized gross PnL from bot-managed closes. Exchange commissions and funding are not yet included, so this is not an exact net-PnL figure.
 - A timeout during an exit can leave the state requiring manual reconciliation. The bot must stop rather than assume an uncertain close succeeded.
 - State is persisted locally. On restart, the exchange position quantities must match the saved ledger. Any mismatch stops the bot for manual review.
 - This is a test implementation, not approved for real funds. CI tests use a fake exchange; no real Demo order has been placed by CI.
