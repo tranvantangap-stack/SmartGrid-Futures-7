@@ -22,15 +22,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Cache Android build toolchain
-        uses: actions/cache@v4
-        with:
-          path: |
-            .buildozer
-            ~/.buildozer/android/platform/android-sdk
-          key: android-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}-sdk35
-          restore-keys: |
-            android-${{ runner.os }}-
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -64,10 +55,18 @@ jobs:
         run: |
           test -x "$HOME/.buildozer/android/platform/android-sdk/build-tools/35.0.0/aidl"
           test -d "$HOME/.buildozer/android/platform/android-sdk/platforms/android-35"
-      - name: Build debug APK
+      - name: Remove stale python-for-android build state
+        run: |
+          set -euxo pipefail
+          rm -rf .buildozer bin
+          mkdir -p bin
+      - name: Build debug APK from a clean toolchain state
         env:
           ANDROID_ACCEPT_SDK_LICENSE: "1"
-        run: buildozer -v android debug
+        run: |
+          set -euxo pipefail
+          buildozer -v android debug
+          test -n "$(find bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
