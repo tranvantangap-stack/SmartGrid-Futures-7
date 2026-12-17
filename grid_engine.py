@@ -210,9 +210,10 @@ class DualGridBot:
 
     def level_price(self, level):
         factor = D("1") + D(self.cfg["step_pct"]) / D("100")
+        anchor = D(self.state["anchor"])
         if level >= 0:
-            return self.state["anchor"] * (factor ** level)
-        return self.state["anchor"] / (factor ** abs(level))
+            return anchor * (factor ** level)
+        return anchor / (factor ** abs(level))
 
     def current_level(self, price):
         # Geometric percentage spacing keeps every downside level positive,
