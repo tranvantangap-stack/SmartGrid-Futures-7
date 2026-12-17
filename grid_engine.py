@@ -222,11 +222,21 @@ class DualGridBot:
         return anchor / (factor ** abs(level))
 
     def current_level(self, price):
-        # Geometric percentage spacing keeps every downside level positive,
-        # including the user's allowed 100% step setting.
-        current = -20
-        for level in range(-20, 21):
-            if D(price) >= self.level_price(level):
+        # Downside levels trigger only after price falls to/below them;
+        # upside levels trigger only after price rises to/above them.
+        price = D(price)
+        anchor = D(self.state["anchor"])
+        if price >= anchor:
+            current = 0
+            for level in range(1, 21):
+                if price >= self.level_price(level):
+                    current = level
+                else:
+                    break
+            return current
+        current = 0
+        for level in range(-1, -21, -1):
+            if price <= self.level_price(level):
                 current = level
             else:
                 break
