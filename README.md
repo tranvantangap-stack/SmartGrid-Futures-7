@@ -4,7 +4,7 @@ This branch contains the V2 implementation in progress. It is restricted to Bina
 
 ## Agreed strategy
 
-1. On Start, scan BTCUSDT prices for 60 seconds. Rising scan = LONG; falling scan = SHORT. The last fully closed 5m, 30m and 4h candles are used as context filters. By default all four directions must agree. If the signal is flat or disagrees, the bot remains without an entry and reports WAIT_SIGNAL.
+1. On Start, scan BTCUSDT prices for 60 seconds. Rising scan = LONG; falling scan = SHORT. The last fully closed 5m, 30m and 4h candles are recorded as context. By default the 1m scan alone selects LONG or SHORT as requested; an optional strict setting can require all timeframes to agree. If the 1m scan is flat, no order is placed and the bot reports WAIT_SIGNAL.
 2. Level 0 opens exactly one market position in the selected direction. It never opens both sides at level 0.
 3. Long ladder levels are +1 to +20; Short ladder levels are -1 to -20. Each level has an independent USDT amount in `config.json` and in the Android "CẤU HÌNH 40 MỨC LƯỚI" panel.
 4. If the initial Long cycle falls through -1, the Short ladder activates. If the initial Short cycle rises through +1, the Long ladder activates.
