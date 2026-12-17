@@ -204,7 +204,7 @@ class SmartGridApp(App):
         scroll = ScrollView(do_scroll_x=False)
         grid = GridLayout(cols=4, spacing=dp(4), size_hint_y=None, row_default_height=dp(36), row_force_default=True)
         grid.bind(minimum_height=grid.setter("height"))
-        for heading in ("LONG mức", "USDT", "SHORT mức", "USDT"):
+        for heading in ("LONG mức", "USDT/lệnh", "SHORT mức", "USDT/lệnh"):
             grid.add_widget(Label(text=heading, size_hint_y=None, height=dp(36)))
         amount_fields = {}
         for i in range(1, 21):
