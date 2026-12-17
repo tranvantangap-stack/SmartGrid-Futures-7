@@ -47,7 +47,7 @@ This branch contains the V2 implementation in progress. It is restricted to Bina
 
 ## Android
 
-The Kivy interface includes API connection checks, Start/Stop controls, logs, and a scrollable editor for all 40 level amounts plus grid step, level 0, exposure cap, global TP and SL. The app stores its config and state in its private app data directory.
+The Kivy interface includes API connection checks, Start/Stop controls, logs, and a scrollable editor for all 40 level amounts plus grid step, level 0, exposure cap, global TP and SL. The app stores its config and state in its private app data directory. It is not an Android foreground trading service; Android may suspend or terminate it, so use a supervised PC/VPS for continuous operation and always check Demo positions after an unexpected app shutdown.
 
 ## Testing
 
