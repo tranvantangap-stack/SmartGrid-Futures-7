@@ -9,7 +9,7 @@
     "30m",
     "4h"
   ],
-  "require_all_timeframes_agree": true,
+  "require_all_timeframes_agree": false,
   "level_amounts": {
     "+1": "50",
     "-1": "50",
