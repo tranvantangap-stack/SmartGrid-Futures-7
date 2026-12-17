@@ -409,10 +409,21 @@ class DualGridBot:
         else:
             if self.api.positions():
                 raise RuntimeError("Unmanaged BTCUSDT positions exist. Close them manually before starting.")
-            logging.info("WAIT_SIGNAL: scanning BTCUSDT for 60 seconds.")
-            direction, details = DirectionScanner(self.api, self.cfg).scan()
-            if not direction:
-                logging.warning("No aligned direction: 1m scan/context disagree. No order placed.")
+            scanner = DirectionScanner(self.api, self.cfg)
+            direction, details = None, {}
+            while not STOP and not direction:
+                logging.info("WAIT_SIGNAL: scanning BTCUSDT for 60 seconds.")
+                try:
+                    direction, details = scanner.scan()
+                except requests.RequestException as exc:
+                    logging.warning("Connection lost during signal scan; retrying safely: %s", exc)
+                    time.sleep(5)
+                    self.api.sync_time()
+                    continue
+                if not direction:
+                    logging.info("1m scan is flat; no order. Starting another 60-second scan.")
+                    time.sleep(5)
+            if STOP:
                 return
             logging.warning("Signal=%s timeframes=%s", direction, details)
             self.start_cycle(direction, self.api.price(), details)
