@@ -98,6 +98,13 @@ KV = """
         halign: "left"
         text_size: self.size
     Label:
+        id: metrics
+        text: "BTCUSDT: -- | PnL chu kỳ ước tính: -- USDT"
+        size_hint_y: None
+        height: "30dp"
+        halign: "left"
+        text_size: self.size
+    Label:
         text: "Nhật ký hoạt động"
         size_hint_y: None
         height: "24dp"
