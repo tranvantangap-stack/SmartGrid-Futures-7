@@ -92,6 +92,14 @@ class DualGridTests(unittest.TestCase):
         self.bot.submit_entry(0, "LONG", Decimal("100"))
         self.assertEqual(len(self.api.orders), 2)  # one entry + one close
 
+    def test_cycle_pnl_includes_realized_estimate_and_unrealized_pnl(self):
+        self.bot.start_cycle("LONG", Decimal("100"), {"1m": "LONG"})
+        lot = self.bot.state["lots"][0]
+        self.bot.add_realized_estimate(lot, Decimal("0.5"), Decimal("105"))
+        self.api.pnl_value = Decimal("2")
+        self.api.pnl = lambda: self.api.pnl_value
+        self.assertEqual(self.bot.cycle_pnl(), Decimal("4.5"))
+
     def test_geometric_levels_remain_positive_at_max_step(self):
         self.cfg["step_pct"] = "100"
         self.bot.state = {"anchor": "100"}
