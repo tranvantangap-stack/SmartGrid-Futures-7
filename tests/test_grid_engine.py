@@ -135,6 +135,14 @@ class DualGridTests(unittest.TestCase):
         self.api.pnl = lambda: self.api.pnl_value
         self.assertEqual(self.bot.cycle_pnl(), Decimal("4.5"))
 
+    def test_level_detection_requires_crossing_the_actual_grid_boundary(self):
+        self.bot.state = {"anchor": "100"}
+        self.assertEqual(self.bot.current_level(Decimal("100.5")), 0)
+        self.assertEqual(self.bot.current_level(Decimal("101")), 1)
+        self.assertEqual(self.bot.current_level(Decimal("99.5")), 0)
+        self.assertEqual(self.bot.current_level(Decimal("100") / Decimal("1.01")), -1)
+        self.assertEqual(self.bot.current_level(Decimal("100") / (Decimal("1.01") ** 2)), -2)
+
     def test_geometric_levels_remain_positive_at_max_step(self):
         self.cfg["step_pct"] = "100"
         self.bot.state = {"anchor": "100"}
