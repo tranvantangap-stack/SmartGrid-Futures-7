@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+import json
 from decimal import Decimal
 from pathlib import Path
 
@@ -19,7 +20,7 @@ class FakeAPI:
 
     def market(self, side, position_side, quantity, client_id):
         qty = Decimal(str(quantity))
-        self.open_qty[position_side] += qty if side == "BUY" else -qty
+        self.open_qty[position_side] += qty
         self.orders.append((side, position_side, qty, client_id))
         return {"executedQty": str(qty), "avgPrice": "100"}
 
@@ -109,5 +110,4 @@ class DualGridTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    import json
     unittest.main()
