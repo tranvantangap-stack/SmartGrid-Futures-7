@@ -417,8 +417,13 @@ class DualGridBot:
                     direction, details = scanner.scan()
                 except requests.RequestException as exc:
                     logging.warning("Connection lost during signal scan; retrying safely: %s", exc)
-                    time.sleep(5)
-                    self.api.sync_time()
+                    while not STOP:
+                        try:
+                            time.sleep(5)
+                            self.api.sync_time()
+                            break
+                        except requests.RequestException:
+                            logging.warning("Still reconnecting during signal scan...")
                     continue
                 if not direction:
                     logging.info("1m scan is flat; no order. Starting another 60-second scan.")
@@ -448,9 +453,15 @@ class DualGridBot:
                 time.sleep(float(self.cfg["poll_seconds"]))
             except (requests.RequestException, TimeoutError) as exc:
                 logging.error("Connection issue; waiting before safe reconciliation: %s", exc)
-                time.sleep(5)
-                self.api.sync_time()
-                self.reconcile()
+                while not STOP:
+                    try:
+                        time.sleep(5)
+                        self.api.sync_time()
+                        self.reconcile()
+                        logging.info("Connection restored and positions reconciled.")
+                        break
+                    except requests.RequestException:
+                        logging.warning("Still reconnecting; no new orders will be sent.")
             except Exception:
                 logging.exception("Bot stopped: state needs review.")
                 raise
