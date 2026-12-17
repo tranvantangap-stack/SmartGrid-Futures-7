@@ -65,8 +65,8 @@ class DualGridTests(unittest.TestCase):
     def test_long_grid_and_opposite_short_activation(self):
         self.bot.start_cycle("LONG", Decimal("100"), {"1m": "LONG"})
         self.bot.process_entries(2, Decimal("102"))
-        self.assertIn("1", self.bot.state["consumed"])
-        self.assertIn("2", self.bot.state["consumed"])
+        self.assertIn("+1", self.bot.state["consumed"])
+        self.assertIn("+2", self.bot.state["consumed"])
         self.bot.process_entries(-2, Decimal("98"))
         self.assertIn("SHORT", self.bot.state["active_sides"])
         self.assertIn("-1", self.bot.state["consumed"])
