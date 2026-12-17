@@ -187,10 +187,14 @@ class DirectionScanner:
         one_min = "LONG" if samples[-1] > samples[0] else "SHORT" if samples[-1] < samples[0] else None
         details = {"1m": one_min or "FLAT"}
         for interval in ("5m", "30m", "4h"):
-            rows = self.api.klines(interval, 3)
-            candle = rows[-2]  # Last fully closed candle, not the live candle.
-            o, c = D(candle[1]), D(candle[4])
-            details[interval] = "LONG" if c > o else "SHORT" if c < o else "FLAT"
+            try:
+                rows = self.api.klines(interval, 3)
+                candle = rows[-2]  # Last fully closed candle, not the live candle.
+                o, close = D(candle[1]), D(candle[4])
+                details[interval] = "LONG" if close > o else "SHORT" if close < o else "FLAT"
+            except Exception as exc:
+                details[interval] = "UNAVAILABLE"
+                logging.warning("Could not read %s context candle: %s", interval, exc)
         if not one_min:
             return None, details
         if self.cfg.get("require_all_timeframes_agree", True):
