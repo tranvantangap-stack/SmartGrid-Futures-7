@@ -57,7 +57,7 @@ KV = """
         height: "44dp"
         hint_text: "Dán Binance Demo API Secret"
     Label:
-        text: "Mặc định 5 USDT/lệnh. Nếu sàn yêu cầu tối thiểu 50 USDT, bot sẽ từ chối lệnh 5 USDT, không tự tăng."
+        text: "Mỗi lệnh tối thiểu 6 USDT theo cấu hình. Giá trị mặc định hiện tại là 50 USDT/lệnh; hãy kiểm tra giới hạn tối thiểu và bước khối lượng BTCUSDT trên Binance Demo trước khi chạy."
         size_hint_y: None
         height: "48dp"
         text_size: self.width, None
