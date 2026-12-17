@@ -261,7 +261,7 @@ class DualGridBot:
         fill = D(result.get("avgPrice", "0")) or D(price)
         self.state["lots"].append({
             "level": level, "side": position_side, "entry_price": str(fill),
-            "target_price": str(self.level_price(level)), "quantity": str(executed),
+            "target_price": str(fill), "quantity": str(executed),
             "remaining_qty": str(executed), "notional": str(amount), "armed": False,
             "client_order_id": client_id,
         })
@@ -291,7 +291,6 @@ class DualGridBot:
             remaining = D(lot["remaining_qty"])
             if remaining <= 0:
                 continue
-            entry = D(lot["entry_price"])
             level_price = D(lot["target_price"])
             if lot["side"] == "LONG":
                 if D(price) >= level_price * (factor ** 2):
