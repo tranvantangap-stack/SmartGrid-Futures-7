@@ -1,3 +1,6 @@
+> **LEGACY / ARCHIVED — DO NOT INSTALL FOR THE CURRENT DUAL GRID V2 PROJECT.**
+> This folder is an older, separate Kotlin prototype with different trading rules (including a two-sided level-0 entry). It is not the current 40-level, one-direction-at-level-0 implementation and is not built by the active `build-apk.yml` workflow. Use the root project and the APK artifact from **Build Android APK** only after that workflow succeeds and the Demo tests are completed.
+
 # Smart Grid Futures Demo Android
 
 Android app for Binance USD-M Futures **Demo only**. The API endpoint is hard-coded to `https://demo-fapi.binance.com`; there is no live endpoint or live-account switch.
