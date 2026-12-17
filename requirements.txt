@@ -1,1 +1,1 @@
-requests>=2.31,<3
+# Android build uses only Python standard library and Kivy; no pip-only dependencies.

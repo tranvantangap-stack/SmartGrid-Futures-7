@@ -6,6 +6,7 @@ on:
       - "android_app/**"
       - "main.py"
       - "bot.py"
+      - "grid_engine.py"
       - "config.json"
       - "requirements.txt"
       - "buildozer.spec"
@@ -14,7 +15,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -25,25 +26,47 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk python3-pip \
-            autoconf libtool pkg-config zlib1g-dev \
+            git zip unzip wget openjdk-17-jdk python3-pip \
+            autoconf libtool libltdl-dev pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev libtinfo5 \
             cmake libffi-dev libssl-dev
+      - name: Install pinned Android SDK components
+        env:
+          ANDROID_ACCEPT_SDK_LICENSE: "1"
+        run: |
+          set -euxo pipefail
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK"
+          SDKMANAGER="$SDK/tools/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-6514223_latest.zip -O /tmp/android-commandlinetools.zip
+            unzip -q /tmp/android-commandlinetools.zip -d "$SDK"
+          fi
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" --sdk_root="$SDK" --licenses < <(yes)
+          "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          test -x "$SDK/build-tools/35.0.0/aidl"
       - name: Install Buildozer
         run: |
           python3 -m pip install --user --upgrade pip setuptools wheel
           python3 -m pip install --user "Cython<3" buildozer
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Bootstrap Android SDK and NDK
+      - name: Verify Android SDK before packaging
         run: |
-          buildozer android debug || true
-      - name: Install stable Android SDK packages
+          test -x "$HOME/.buildozer/android/platform/android-sdk/build-tools/35.0.0/aidl"
+          test -d "$HOME/.buildozer/android/platform/android-sdk/platforms/android-35"
+      - name: Remove stale python-for-android build state
         run: |
-          SDKMANAGER=$(find "$HOME/.buildozer/android/platform/android-sdk" -type f -name sdkmanager | head -n 1)
-          test -n "$SDKMANAGER"
-          yes | "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-      - name: Build debug APK
-        run: buildozer android debug
+          set -euxo pipefail
+          rm -rf .buildozer bin
+          mkdir -p bin
+      - name: Build debug APK from a clean toolchain state
+        env:
+          ANDROID_ACCEPT_SDK_LICENSE: "1"
+        run: |
+          set -euxo pipefail
+          buildozer -v android debug
+          test -n "$(find bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
