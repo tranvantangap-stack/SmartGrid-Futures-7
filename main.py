@@ -282,6 +282,7 @@ class SmartGridApp(App):
                 Clock.schedule_once(lambda _dt: self.set_status("BOT ĐANG CHẠY • chỉ Futures Demo"), 0)
                 api = trading_bot.BinanceDemo(key, secret)
                 trading_bot.DualGridBot(api, cfg).run()
+                Clock.schedule_once(lambda _dt: self.set_status("BOT ĐÃ DỪNG • kiểm tra vị thế Demo"), 0)
             except Exception as exc:
                 msg = str(exc)
                 Clock.schedule_once(lambda _dt, m=msg: self.set_status("Bot dừng do lỗi: " + m), 0)
