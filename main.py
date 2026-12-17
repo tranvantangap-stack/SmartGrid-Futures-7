@@ -14,9 +14,11 @@ from kivy.uix.label import Label
 from kivy.uix.textinput import TextInput
 from kivy.uix.button import Button
 from kivy.uix.scrollview import ScrollView
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.popup import Popup
 from kivy.metrics import dp
 
-import bot as trading_bot
+import grid_engine as trading_bot
 
 KV = """
 <Root>:
@@ -73,6 +75,11 @@ KV = """
         Button:
             text: "KIỂM TRA API"
             on_release: app.check_api()
+    Button:
+        text: "CẤU HÌNH 40 MỨC LƯỚI"
+        size_hint_y: None
+        height: "46dp"
+        on_release: app.show_grid_config()
     BoxLayout:
         size_hint_y: None
         height: "46dp"
@@ -129,6 +136,10 @@ class SmartGridApp(App):
         self.test_worker = None
         self.root_widget = Builder.load_string(KV)
         self.key_path = Path(self.user_data_dir) / "api_key.json"
+        self.config_path = Path(self.user_data_dir) / "config.json"
+        self.state_path = Path(self.user_data_dir) / "grid_state.json"
+        if not self.config_path.exists():
+            self.config_path.write_text(json.dumps(trading_bot.default_config(), indent=2), encoding="utf-8")
         self.load_key()
         self.log_handler = QueueLogHandler(self.log_queue)
         self.log_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s: %(message)s", "%H:%M:%S"))
@@ -163,6 +174,65 @@ class SmartGridApp(App):
 
     def set_status(self, message):
         self.root_widget.ids.status.text = "Trạng thái: " + message
+
+    def show_grid_config(self):
+        cfg = trading_bot.load_config(str(self.config_path))
+        outer = BoxLayout(orientation="vertical", spacing=dp(6), padding=dp(8))
+        top = GridLayout(cols=2, size_hint_y=None, row_default_height=dp(38), row_force_default=True)
+        top.bind(minimum_height=top.setter("height"))
+        fields = {}
+        for key, label in [
+            ("step_pct", "Bước lưới (%)"),
+            ("level0_amount_usdt", "Vốn mốc 0 (USDT)"),
+            ("max_total_exposure_usdt", "Tổng vốn tối đa (USDT)"),
+            ("global_take_profit_usdt", "Chốt lời tổng (USDT)"),
+            ("global_stop_loss_usdt", "Cắt lỗ tổng (USDT)"),
+        ]:
+            top.add_widget(Label(text=label, size_hint_y=None, height=dp(38)))
+            field = TextInput(text=str(cfg[key]), multiline=False, size_hint_y=None, height=dp(38))
+            fields[key] = field
+            top.add_widget(field)
+        outer.add_widget(top)
+        scroll = ScrollView(do_scroll_x=False)
+        grid = GridLayout(cols=4, spacing=dp(4), size_hint_y=None, row_default_height=dp(36), row_force_default=True)
+        grid.bind(minimum_height=grid.setter("height"))
+        for heading in ("LONG mức", "USDT", "SHORT mức", "USDT"):
+            grid.add_widget(Label(text=heading, size_hint_y=None, height=dp(36)))
+        amount_fields = {}
+        for i in range(1, 21):
+            for key in (f"+{i}", f"-{i}"):
+                grid.add_widget(Label(text=key, size_hint_y=None, height=dp(36)))
+                field = TextInput(text=str(cfg["level_amounts"][key]), multiline=False, input_filter="float",
+                                  size_hint_y=None, height=dp(36))
+                amount_fields[key] = field
+                grid.add_widget(field)
+        scroll.add_widget(grid)
+        outer.add_widget(scroll)
+        actions = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        popup = Popup(title="Cấu hình Dual Grid — Demo", content=outer, size_hint=(0.96, 0.94), auto_dismiss=False)
+        def save_config(_button):
+            try:
+                for key, field in fields.items():
+                    cfg[key] = field.text.strip()
+                cfg["level_amounts"] = {key: field.text.strip() for key, field in amount_fields.items()}
+                cfg["state_file"] = str(self.state_path)
+                tmp_path = self.config_path.with_suffix(".validate.json")
+                tmp_path.write_text(json.dumps(cfg), encoding="utf-8")
+                trading_bot.load_config(str(tmp_path))
+                tmp_path.unlink(missing_ok=True)
+                self.config_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+                self.set_status("Đã lưu cấu hình 40 mức lưới.")
+                popup.dismiss()
+            except Exception as exc:
+                self.set_status("Cấu hình không hợp lệ: " + str(exc))
+        save_button = Button(text="LƯU CẤU HÌNH")
+        save_button.bind(on_release=save_config)
+        close_button = Button(text="ĐÓNG")
+        close_button.bind(on_release=lambda *_: popup.dismiss())
+        actions.add_widget(save_button)
+        actions.add_widget(close_button)
+        outer.add_widget(actions)
+        popup.open()
 
     def check_api(self):
         if self.test_worker and self.test_worker.is_alive():
@@ -203,15 +273,14 @@ class SmartGridApp(App):
         def task():
             try:
                 trading_bot.STOP = False
-                cfg_path = Path(self.user_data_dir) / "config.json"
-                if not cfg_path.exists():
-                    cfg_path.write_text(Path("config.json").read_text(encoding="utf-8"), encoding="utf-8")
+                cfg_path = self.config_path
+                cfg = trading_bot.load_config(str(cfg_path))
+                cfg["state_file"] = str(self.state_path)
                 os.environ["BINANCE_DEMO_API_KEY"] = key
                 os.environ["BINANCE_DEMO_API_SECRET"] = secret
                 Clock.schedule_once(lambda _dt: self.set_status("BOT ĐANG CHẠY • chỉ Futures Demo"), 0)
-                cfg = trading_bot.load_config(str(cfg_path))
                 api = trading_bot.BinanceDemo(key, secret)
-                trading_bot.GridBot(api, cfg).run()
+                trading_bot.DualGridBot(api, cfg).run()
             except Exception as exc:
                 msg = str(exc)
                 Clock.schedule_once(lambda _dt, m=msg: self.set_status("Bot dừng do lỗi: " + m), 0)
