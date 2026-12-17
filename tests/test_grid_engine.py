@@ -1,7 +1,6 @@
 import json
 import tempfile
 import unittest
-import json
 from decimal import Decimal
 from pathlib import Path
 
@@ -92,6 +91,13 @@ class DualGridTests(unittest.TestCase):
         # Level zero remains consumed; a closed level cannot re-enter this cycle.
         self.bot.submit_entry(0, "LONG", Decimal("100"))
         self.assertEqual(len(self.api.orders), 2)  # one entry + one close
+
+    def test_geometric_levels_remain_positive_at_max_step(self):
+        self.cfg["step_pct"] = "100"
+        self.bot.state = {"anchor": "100"}
+        self.assertEqual(self.bot.level_price(-1), Decimal("50"))
+        self.assertEqual(self.bot.level_price(1), Decimal("200"))
+        self.assertGreater(self.bot.level_price(-20), Decimal("0"))
 
     def test_global_close_marks_virtual_lots_flat_and_removes_state(self):
         self.bot.start_cycle("SHORT", Decimal("100"), {"1m": "SHORT"})
