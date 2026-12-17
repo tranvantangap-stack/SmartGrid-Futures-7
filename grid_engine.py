@@ -12,8 +12,41 @@ import uuid
 from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
 from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+import io
 
-import requests
+
+class _HttpResponse:
+    def __init__(self, status, body, url):
+        self.status_code = status
+        self.text = body.decode("utf-8", errors="replace")
+        self.ok = 200 <= status < 400
+        self.url = url
+
+    def json(self):
+        return json.loads(self.text) if self.text else {}
+
+    def raise_for_status(self):
+        if not self.ok:
+            raise HTTPError(self.url, self.status_code, self.text, None, io.BytesIO(self.text.encode("utf-8")))
+
+
+class _HttpSession:
+    def __init__(self):
+        self.headers = {}
+
+    def request(self, method, url, params=None, timeout=12):
+        if params:
+            query = urlencode(params)
+            url += ("&" if "?" in url else "?") + query
+        request = Request(url, headers=dict(self.headers), method=method.upper())
+        try:
+            with urlopen(request, timeout=timeout) as result:
+                return _HttpResponse(result.status, result.read(), url)
+        except HTTPError as error:
+            return _HttpResponse(error.code, error.read(), url)
+
 
 BASE_URL = "https://demo-fapi.binance.com"
 SYMBOL = "BTCUSDT"
@@ -72,7 +105,7 @@ def load_config(path):
 class BinanceDemo:
     def __init__(self, key, secret):
         self.secret = secret.encode()
-        self.session = requests.Session()
+        self.session = _HttpSession()
         self.session.headers.update({"X-MBX-APIKEY": key})
         self.offset = 0
         info = self.public("GET", "/fapi/v1/exchangeInfo")
@@ -282,7 +315,7 @@ class DualGridBot:
         try:
             result = self.api.market("BUY" if direction == "LONG" else "SELL",
                                      position_side, qty, client_id)
-        except requests.RequestException:
+        except (URLError, TimeoutError, OSError):
             # A timeout may happen after exchange acceptance. Query by the same
             # client ID; never blindly send a replacement market order.
             try:
