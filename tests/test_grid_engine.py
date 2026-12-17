@@ -82,9 +82,9 @@ class DualGridTests(unittest.TestCase):
     def test_two_step_take_profit_then_return_to_entry_level(self):
         self.bot.start_cycle("LONG", Decimal("100"), {"1m": "LONG"})
         lot = self.bot.state["lots"][0]
-        self.bot.process_take_profit(Decimal("101.99"))
+        self.bot.process_take_profit(Decimal("102.009"))
         self.assertFalse(lot["armed"])
-        self.bot.process_take_profit(Decimal("102"))
+        self.bot.process_take_profit(Decimal("102.01"))
         self.assertTrue(lot["armed"])
         self.bot.process_take_profit(Decimal("100"))
         self.assertEqual(Decimal(lot["remaining_qty"]), Decimal("0"))
