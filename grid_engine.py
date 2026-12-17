@@ -236,7 +236,7 @@ class DualGridBot:
         return sum((D(x["notional"]) for x in self.state["lots"] if D(x["remaining_qty"]) > 0), D("0"))
 
     def submit_entry(self, level, direction, price):
-        key = str(level)
+        key = "0" if level == 0 else f"{level:+d}"
         if key in self.state["consumed"]:
             return
         amount = D(self.amount_for(level))
@@ -270,6 +270,7 @@ class DualGridBot:
         logging.info("FILLED level=%+d %s qty=%s fill=%s", level, position_side, executed, fill)
 
     def close_lot(self, lot, price):
+        self.reconcile()
         remaining = D(lot["remaining_qty"])
         if remaining <= 0:
             return
@@ -394,6 +395,7 @@ class DualGridBot:
                     logging.warning("Global stop-loss reached. Stopping new entries.")
                     self.close_all_bot_positions()
                     return
+                self.reconcile()
                 level = self.current_level(price)
                 self.process_take_profit(price)
                 self.process_entries(level, price)
@@ -410,7 +412,8 @@ class DualGridBot:
 
     def close_all_bot_positions(self):
         # Startup required a flat account; persisted lots therefore identify the
-        # bot-owned exposure. Close only those aggregate side quantities.
+        # bot-owned exposure. Refuse to close if exchange quantity drifted.
+        self.reconcile()
         for side in ("LONG", "SHORT"):
             qty = sum((D(x["remaining_qty"]) for x in self.state["lots"]
                        if x["side"] == side and D(x["remaining_qty"]) > 0), D("0"))
