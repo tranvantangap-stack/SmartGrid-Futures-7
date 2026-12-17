@@ -15,6 +15,7 @@ android.build_tools_version = 35.0.0
 android.minapi = 23
 android.archs = arm64-v8a
 android.accept_sdk_license = True
+android.skip_update = True
 android.enable_androidx = True
 p4a.bootstrap = sdl2
 [buildozer]
