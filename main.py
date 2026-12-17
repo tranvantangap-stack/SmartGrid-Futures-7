@@ -313,6 +313,17 @@ class SmartGridApp(App):
         if lines:
             widget = self.root_widget.ids.logs
             widget.text = (widget.text + "\n".join(lines) + "\n")[-12000:]
+            for line in lines:
+                if "price=" in line and "cyclePnL_est=" in line:
+                    try:
+                        price = line.split("price=", 1)[1].split()[0]
+                        pnl = line.split("cyclePnL_est=", 1)[1].split()[0]
+                        direction = line.split("direction=", 1)[1].split()[0]
+                        self.root_widget.ids.metrics.text = (
+                            f"BTCUSDT: {price} | PnL chu kỳ ước tính: {pnl} USDT | {direction}"
+                        )
+                    except (IndexError, ValueError):
+                        pass
 
     def on_stop(self):
         trading_bot.STOP = True
