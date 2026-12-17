@@ -209,13 +209,21 @@ class DualGridBot:
         tmp.replace(self.state_path)
 
     def level_price(self, level):
-        fraction = D(self.cfg["step_pct"]) / D("100")
-        return self.state["anchor"] * (D("1") + D(level) * fraction)
+        factor = D("1") + D(self.cfg["step_pct"]) / D("100")
+        if level >= 0:
+            return self.state["anchor"] * (factor ** level)
+        return self.state["anchor"] / (factor ** abs(level))
 
     def current_level(self, price):
-        fraction = D(self.cfg["step_pct"]) / D("100")
-        raw = (D(price) / self.state["anchor"] - D("1")) / fraction
-        return int(raw.to_integral_value(rounding=ROUND_DOWN))
+        # Geometric percentage spacing keeps every downside level positive,
+        # including the user's allowed 100% step setting.
+        current = -20
+        for level in range(-20, 21):
+            if D(price) >= self.level_price(level):
+                current = level
+            else:
+                break
+        return current
 
     def side_for(self, direction):
         return "LONG" if direction == "LONG" else "SHORT"
@@ -276,7 +284,7 @@ class DualGridBot:
     def process_take_profit(self, price):
         if not self.cfg.get("take_profit_enabled", True):
             return
-        step = D(self.cfg["step_pct"]) / D("100")
+        factor = D("1") + D(self.cfg["step_pct"]) / D("100")
         for lot in self.state["lots"]:
             remaining = D(lot["remaining_qty"])
             if remaining <= 0:
@@ -284,12 +292,12 @@ class DualGridBot:
             entry = D(lot["entry_price"])
             level_price = D(lot["target_price"])
             if lot["side"] == "LONG":
-                if D(price) >= level_price + (self.state["anchor"] * step * 2):
+                if D(price) >= level_price * (factor ** 2):
                     lot["armed"] = True
                 if lot["armed"] and D(price) <= level_price:
                     self.close_lot(lot, price)
             else:
-                if D(price) <= level_price - (self.state["anchor"] * step * 2):
+                if D(price) <= level_price / (factor ** 2):
                     lot["armed"] = True
                 if lot["armed"] and D(price) >= level_price:
                     self.close_lot(lot, price)
