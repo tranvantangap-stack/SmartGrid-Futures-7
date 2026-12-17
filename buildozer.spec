@@ -6,7 +6,7 @@ source.dir = .
 source.include_exts = py,json
 source.exclude_dirs = .git,.github,tests,bin,.buildozer
 version = 1.0.0
-requirements = python3,kivy==2.3.1,requests
+requirements = python3,kivy==2.3.1
 orientation = portrait
 fullscreen = 0
 android.permissions = INTERNET,WAKE_LOCK
