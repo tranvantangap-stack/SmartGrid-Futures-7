@@ -6,6 +6,7 @@ on:
       - "android_app/**"
       - "main.py"
       - "bot.py"
+      - "grid_engine.py"
       - "config.json"
       - "requirements.txt"
       - "buildozer.spec"
@@ -39,9 +40,14 @@ jobs:
           buildozer android debug || true
       - name: Install stable Android SDK packages
         run: |
-          SDKMANAGER=$(find "$HOME/.buildozer/android/platform/android-sdk" -type f -name sdkmanager | head -n 1)
+          SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
+          SDKMANAGER=$(find "$SDK_ROOT" -type f -name sdkmanager | head -n 1)
           test -n "$SDKMANAGER"
-          yes | "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - name: Build debug APK
         run: buildozer android debug
       - name: Upload APK
