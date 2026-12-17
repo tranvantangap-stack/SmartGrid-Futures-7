@@ -274,6 +274,8 @@ class DualGridBot:
         logging.info("TAKE PROFIT level=%+d closed=%s remaining=%s", lot["level"], executed, lot["remaining_qty"])
 
     def process_take_profit(self, price):
+        if not self.cfg.get("take_profit_enabled", True):
+            return
         step = D(self.cfg["step_pct"]) / D("100")
         for lot in self.state["lots"]:
             remaining = D(lot["remaining_qty"])
@@ -356,6 +358,8 @@ class DualGridBot:
             if self.state.get("version") != 2:
                 raise RuntimeError("Unsupported saved bot state. Manual review required.")
             self.reconcile()
+            if not self.state.get("lots"):
+                raise RuntimeError("Saved cycle has no confirmed fills. Stop for manual order-history review; do not auto-enter.")
             logging.warning("Recovered saved Demo state; exchange positions reconciled.")
         else:
             if self.api.positions():
@@ -403,8 +407,13 @@ class DualGridBot:
                        if x["side"] == side and D(x["remaining_qty"]) > 0), D("0"))
             if qty > 0:
                 result = self.api.close_side(side, qty, ("sg7stop" + uuid.uuid4().hex[:20])[:36])
-                if D(result.get("executedQty", "0")) <= 0:
-                    raise RuntimeError(f"Could not confirm final {side} close.")
+                executed = D(result.get("executedQty", "0"))
+                if executed < qty:
+                    raise RuntimeError(f"Partial final {side} close ({executed}/{qty}); state retained for reconciliation.")
+                for lot in self.state["lots"]:
+                    if lot["side"] == side:
+                        lot["remaining_qty"] = "0"
+        self.save()
         self.reconcile()
         self.state_path.unlink(missing_ok=True)
         logging.warning("All bot-owned Demo positions verified closed.")
