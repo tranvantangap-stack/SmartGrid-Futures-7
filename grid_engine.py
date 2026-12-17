@@ -448,14 +448,14 @@ class DualGridBot:
                 logging.info("WAIT_SIGNAL: scanning BTCUSDT for 60 seconds.")
                 try:
                     direction, details = scanner.scan()
-                except requests.RequestException as exc:
+                except (URLError, TimeoutError, OSError) as exc:
                     logging.warning("Connection lost during signal scan; retrying safely: %s", exc)
                     while not STOP:
                         try:
                             time.sleep(5)
                             self.api.sync_time()
                             break
-                        except requests.RequestException:
+                        except (URLError, TimeoutError, OSError):
                             logging.warning("Still reconnecting during signal scan...")
                     continue
                 if not direction:
@@ -484,7 +484,7 @@ class DualGridBot:
                 self.process_take_profit(price)
                 self.process_entries(level, price)
                 time.sleep(float(self.cfg["poll_seconds"]))
-            except (requests.RequestException, TimeoutError) as exc:
+            except ((URLError, TimeoutError, OSError), TimeoutError) as exc:
                 logging.error("Connection issue; waiting before safe reconciliation: %s", exc)
                 while not STOP:
                     try:
@@ -493,7 +493,7 @@ class DualGridBot:
                         self.reconcile()
                         logging.info("Connection restored and positions reconciled.")
                         break
-                    except requests.RequestException:
+                    except (URLError, TimeoutError, OSError):
                         logging.warning("Still reconnecting; no new orders will be sent.")
             except Exception:
                 logging.exception("Bot stopped: state needs review.")
