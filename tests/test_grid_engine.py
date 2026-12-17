@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
+from grid_engine import DirectionScanner
 
 from grid_engine import DualGridBot, default_config, load_config
 
@@ -91,6 +93,38 @@ class DualGridTests(unittest.TestCase):
         # Level zero remains consumed; a closed level cannot re-enter this cycle.
         self.bot.submit_entry(0, "LONG", Decimal("100"))
         self.assertEqual(len(self.api.orders), 2)  # one entry + one close
+
+    def test_one_minute_scan_selects_long_when_all_context_agrees(self):
+        clock = [0.0]
+        class ScanAPI:
+            def price(self):
+                return Decimal(str(100 + clock[0] / 100))
+            def klines(self, interval, limit):
+                return [[0, "100", "101", "99", "101"]] * 3
+        def fake_sleep(seconds):
+            clock[0] += seconds
+        scanner = DirectionScanner(ScanAPI(), self.cfg)
+        with patch("grid_engine.time.monotonic", side_effect=lambda: clock[0]), patch("grid_engine.time.sleep", side_effect=fake_sleep):
+            direction, details = scanner.scan()
+        self.assertEqual(direction, "LONG")
+        self.assertEqual(details["1m"], "LONG")
+        self.assertEqual(details["4h"], "LONG")
+
+    def test_one_minute_scan_waits_when_higher_timeframe_disagrees(self):
+        clock = [0.0]
+        class ScanAPI:
+            def price(self):
+                return Decimal(str(100 + clock[0] / 100))
+            def klines(self, interval, limit):
+                close = "99" if interval == "4h" else "101"
+                return [[0, "100", "101", "99", close]] * 3
+        def fake_sleep(seconds):
+            clock[0] += seconds
+        scanner = DirectionScanner(ScanAPI(), self.cfg)
+        with patch("grid_engine.time.monotonic", side_effect=lambda: clock[0]), patch("grid_engine.time.sleep", side_effect=fake_sleep):
+            direction, details = scanner.scan()
+        self.assertIsNone(direction)
+        self.assertEqual(details["4h"], "SHORT")
 
     def test_cycle_pnl_includes_realized_estimate_and_unrealized_pnl(self):
         self.bot.start_cycle("LONG", Decimal("100"), {"1m": "LONG"})
