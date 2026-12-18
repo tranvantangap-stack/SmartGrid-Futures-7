@@ -23,13 +23,18 @@ import java.util.concurrent.TimeUnit
 import java.io.IOException
 
 data class GridFill(val price:BigDecimal,val qty:BigDecimal)
-class Grid40Service:Service(){
+open class Grid40Service:Service(){
+ protected open val slot=1
+ private val notificationId get()=ID+(slot-1)
  companion object{
     const val START_DEMO="grid40.start.demo"
     const val PAUSE="grid40.pause";const val RESUME="grid40.resume";const val STOP="grid40.stop";const val CLOSE="grid40.close"
     const val CHECK="grid40.check";const val EMERGENCY="grid40.emergency";const val RECOVER="grid40.recover"
     const val CHANNEL="grid40status";const val ID=4010;const val ALERTS="grid40_entry"
     @Volatile var alive=false;private set
+    @Volatile private var secondAlive=false
+    fun isAlive(slot:Int)=if(slot==1)alive else secondAlive
+    private fun markAlive(slot:Int,running:Boolean){if(slot==1)alive=running else secondAlive=running}
  }
  private val worker=CoroutineScope(SupervisorJob()+Dispatchers.IO)
  private var job:Job?=null
@@ -37,23 +42,24 @@ class Grid40Service:Service(){
  @Volatile private var stopRequested=false
  @Volatile private var closeRequested=false
  private var wake:PowerManager.WakeLock?=null
- private fun encrypted()=Grid40Store.prefs(this)
+ private fun encrypted()=Grid40Store.prefs(this,slot)
+ private fun apiPrefs()=Grid40Store.prefs(this,1)
  private fun holdWake(){
     if(wake?.isHeld==true)return
-    wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Grid40:Trading").apply{
+    wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Grid40:Trading:$slot").apply{
         setReferenceCounted(false);acquire()
     }
  }
  private fun releaseWake(){if(wake?.isHeld==true)wake?.release();wake=null}
  private fun alert(title:String,message:String){
     val n=NotificationCompat.Builder(this,ALERTS)
-        .setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle(title)
+        .setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle("Cặp $slot • $title")
         .setContentText(message).setStyle(NotificationCompat.BigTextStyle().bigText(message))
-        .setContentIntent(PendingIntent.getActivity(this,1,Intent(this,Grid40Activity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        .setContentIntent(PendingIntent.getActivity(this,10+slot,Intent(this,GridSlots.activityClass(slot)),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).build()
-    runCatching{getSystemService(NotificationManager::class.java).notify((System.currentTimeMillis()%1000000000).toInt()+10000,n)}
+    runCatching{getSystemService(NotificationManager::class.java).notify((System.currentTimeMillis()%500000000).toInt()*2+slot+10000,n)}
  }
- private fun statusPrefs()=getSharedPreferences("grid40_status",MODE_PRIVATE)
+ private fun statusPrefs()=GridSlots.status(this,slot)
  private fun publishPositionSnapshot(symbol:String,rows:JSONArray){
     val lines=mutableListOf<String>()
     for(i in 0 until rows.length()){
@@ -68,21 +74,21 @@ class Grid40Service:Service(){
         .putLong("exchangePositionTime",System.currentTimeMillis()).apply()
  }
  private fun accountApi(symbol:String,p:android.content.SharedPreferences)=GridDemoApi(
-    p.getString("key","")?:"",p.getString("secret","")?:"",symbol,
+    apiPrefs().getString("key","")?:"",apiPrefs().getString("secret","")?:"",symbol,
     journal={id->check(p.edit().putString(Grid40Store.PENDING_ID,id).commit()){"Không lưu được mã lệnh đang gửi"}},
     onPositions={rows->publishPositionSnapshot(symbol,rows)}
  )
  private fun notification(message:String)=NotificationCompat.Builder(this,CHANNEL)
-    .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("SUPPER MAN Demo")
-    .setContentIntent(PendingIntent.getActivity(this,0,Intent(this,Grid40Activity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+    .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("SUPPER MAN Demo • Cặp $slot")
+    .setContentIntent(PendingIntent.getActivity(this,20+slot,Intent(this,GridSlots.activityClass(slot)),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
     .setContentText(message.take(110)).setOngoing(true).build()
  private fun showStatus(message:String){
     statusPrefs().edit().putString("status",message).putLong("seen",System.currentTimeMillis()).apply()
     Log.i("Grid40",message)
-    runCatching{getSystemService(NotificationManager::class.java).notify(ID,notification(message))}
+    runCatching{getSystemService(NotificationManager::class.java).notify(notificationId,notification(message))}
  }
  override fun onCreate(){
-    super.onCreate();alive=true
+    super.onCreate();markAlive(slot,true)
     getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL,"SUPPER MAN • chạy nền",NotificationManager.IMPORTANCE_LOW))
     getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(ALERTS,"Tín hiệu và vào lệnh",NotificationManager.IMPORTANCE_HIGH))
  }
@@ -103,14 +109,20 @@ class Grid40Service:Service(){
     val recovering=(requested==RECOVER||requested==null||(requested in starts&&saved in starts))
     val action=if(recovering)saved else requested
     if(action !in starts+listOf(CHECK,EMERGENCY)||(requested==null&&!p.getBoolean(Grid40Store.AUTORESTART,true))){
-        startForeground(ID,notification("Không có phiên hoạt động"));stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY
+        startForeground(notificationId,notification("Không có phiên hoạt động"));stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY
     }
-    if(action==CHECK&&saved.isNotBlank()){startForeground(ID,notification("Có phiên cần khôi phục"));val msg="Có phiên cần khôi phục trước khi kiểm tra API";statusPrefs().edit().putString("authDiag",msg).apply();showStatus(msg);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY}
+    if(action==CHECK&&saved.isNotBlank()){startForeground(notificationId,notification("Có phiên cần khôi phục"));val msg="Có phiên cần khôi phục trước khi kiểm tra API";statusPrefs().edit().putString("authDiag",msg).apply();showStatus(msg);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY}
     paused=if(recovering)p.getBoolean(Grid40Store.PAUSED,false) else false
     closeRequested=if(recovering)p.getBoolean(Grid40Store.CLOSING,false) else false
     stopRequested=false
-    startForeground(ID,notification(if(recovering)"Đang khôi phục phiên lưới" else "Đang khởi động"))
+    startForeground(notificationId,notification(if(recovering)"Đang khôi phục phiên lưới" else "Đang khởi động"))
     statusPrefs().edit().putBoolean("running",true).apply()
+    if(action in starts||action==EMERGENCY){
+        val symbol=Grid40Store.tradeSymbol(p)
+        if(!GridSlots.canUse(this,slot,symbol,action==EMERGENCY||recovering)||(!recovering&&action in starts&&slot==2&&!GridSlots.secondEnabled(apiPrefs()))){
+            showStatus("DỪNG AN TOÀN • Cặp trùng với bot khác hoặc cặp 2 chưa được bật");stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY
+        }
+    }
     if(action in starts&&!recovering&&Grid40Store.locked(p)){
         showStatus("CÒN PHIÊN CHƯA XÁC NHẬN • Kiểm tra vị thế và đóng an toàn trước khi bắt đầu")
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY
@@ -203,7 +215,7 @@ class Grid40Service:Service(){
     val sizes=((1..15).toList()+(-1 downTo -15).toList()).associateWith{BigDecimal(p.getString("g40cell$it","6")?:"6")}
     require(loss.signum()>0&&profit.signum()>=0&&lev in 1..5&&trail in 1..3&&sizes.values.all{it>=BigDecimal("6")})
     require(activation.signum()>=0&&giveback.signum()>0&&(activation.signum()==0||activation>giveback)){"Mức kích hoạt bảo vệ tổng phải lớn hơn mức giảm cho phép"}
-    val key=p.getString("key","")?:"";val secret=p.getString("secret","")?:""
+    val key=apiPrefs().getString("key","")?:"";val secret=apiPrefs().getString("secret","")?:""
     require(key.isNotBlank()&&secret.isNotBlank()){"Chưa lưu API Demo"}
     val symbol=Grid40Store.tradeSymbol(p)
     val api=accountApi(symbol,p)
@@ -362,9 +374,11 @@ class Grid40Service:Service(){
     return Grid40M5Signal.direction(BigDecimal(candle.getString(1)),BigDecimal(candle.getString(4)))
  }
  override fun onBind(intent:Intent?):IBinder?=null
- override fun onDestroy(){alive=false;releaseWake();statusPrefs().edit().putBoolean("running",false).apply();worker.cancel();super.onDestroy()}
+ override fun onDestroy(){markAlive(slot,false);releaseWake();statusPrefs().edit().putBoolean("running",false).apply();worker.cancel();super.onDestroy()}
  override fun onTimeout(startId:Int,fgsType:Int){showStatus("Android giới hạn thời gian chạy nền • Mở ứng dụng để khôi phục");alert("BOT cần khôi phục","Android đã giới hạn dịch vụ. Mở ứng dụng để tiếp tục.");stopSelf()}
 }
+
+class Grid40SecondService:Grid40Service(){ override val slot=2 }
 
 internal class GridDemoApi(private val key:String,secret:String,private val symbol:String=DemoPairs.BTC,private val journal:((String)->Unit)?=null,private val onPositions:((JSONArray)->Unit)?=null){
  init { DemoPairs.requireSymbol(symbol) }

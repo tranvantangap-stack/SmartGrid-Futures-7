@@ -21,7 +21,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
-class Grid40Activity:Activity(){
+open class Grid40Activity:Activity(){
+    protected open val slot=1
+    private fun alive()=Grid40Service.isAlive(slot)
+    private fun slotStatus()=GridSlots.status(this,slot)
+    private lateinit var apiPrefs:android.content.SharedPreferences
+    private lateinit var otherPrefs:android.content.SharedPreferences
+    private lateinit var slotSummary1:TextView
+    private lateinit var slotSummary2:TextView
+    private lateinit var slot2Button:Button
+    private lateinit var enableSecond:CheckBox
     private val bg=0xff0b1220.toInt()
     private val cardColor=0xff142035.toInt()
     private val fieldColor=0xff091526.toInt()
@@ -105,7 +114,7 @@ class Grid40Activity:Activity(){
     private fun showError(e:Exception){
         val msg="BỊ LỖI: "+(e.message?:"Không rõ lỗi")
         status.text=msg
-        getSharedPreferences("grid40_status",MODE_PRIVATE).edit().putString("status",msg).apply()
+        slotStatus().edit().putString("status",msg).apply()
     }
     private fun button(textValue:String,color:Int=0xff293d55.toInt(),callback:()->Unit)=Button(this).apply{
         text=textValue;isAllCaps=false;textSize=14f;setTypeface(null,Typeface.BOLD);setTextColor(Color.WHITE)
@@ -123,13 +132,31 @@ class Grid40Activity:Activity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         window.statusBarColor=bg;window.navigationBarColor=bg
-        prefs=Grid40Store.prefs(this)
+        prefs=Grid40Store.prefs(this,slot)
+        apiPrefs=Grid40Store.prefs(this,1)
+        otherPrefs=Grid40Store.prefs(this,GridSlots.other(slot))
         selectedPair=Grid40Store.tradeSymbol(prefs)
-        val s=getSharedPreferences("grid40_status",MODE_PRIVATE)
-        if(s.getBoolean("running",false)&&!Grid40Service.alive)s.edit().putBoolean("running",false).putString("status",if(hasSession())"Phiên lưu đang chờ khôi phục" else "BOT ĐÃ DỪNG").apply()
+        val s=slotStatus()
+        if(s.getBoolean("running",false)&&!alive())s.edit().putBoolean("running",false).putString("status",if(hasSession())"Phiên lưu đang chờ khôi phục" else "BOT ĐÃ DỪNG").apply()
         val root=col().apply{setPadding(dp(13),dp(10),dp(13),dp(24));setBackgroundColor(bg)}
         add(root,label("SUPPER MAN",32f,gold,true))
-        pairHeader=label("$selectedPair  /  BINANCE FUTURES DEMO  •  V3.3",12f,muted,true);add(root,pairHeader,0,4)
+        val slotsCard=section(root,"HAI CẶP GIAO DỊCH")
+        slotSummary1=label("Cặp 1",14f,textColor,true);add(slotsCard,slotSummary1,1)
+        slotSummary2=label("Cặp 2",14f,textColor,true);add(slotsCard,slotSummary2,5)
+        enableSecond=check(slotsCard,"Bật cặp 2 (tùy chọn)",GridSlots.secondEnabled(apiPrefs))
+        val first=button(if(slot==1)"✓ CẶP 1" else "CẶP 1",if(slot==1)green else 0xff304e74.toInt()){openSlot(1)}
+        slot2Button=button(if(slot==2)"✓ CẶP 2" else "CẶP 2",if(slot==2)green else 0xff304e74.toInt()){openSlot(2)}
+        two(slotsCard,first,slot2Button)
+        enableSecond.setOnCheckedChangeListener{_,checked->
+            if(checked==GridSlots.secondEnabled(apiPrefs))return@setOnCheckedChangeListener
+            try{
+                if(!checked){val p2=Grid40Store.prefs(this,2);require(!Grid40Service.isAlive(2)&&!Grid40Store.locked(p2)){"Dừng cặp 2 và đối chiếu vị thế/lệnh trước khi tắt"} }
+                check(apiPrefs.edit().putBoolean(GridSlots.SECOND_ENABLED,checked).commit()){"Không lưu được lựa chọn"}
+                if(!checked&&slot==2)openSlot(1) else refreshSlots()
+            }catch(e:Exception){enableSecond.isChecked=GridSlots.secondEnabled(apiPrefs);showError(e)}
+        }
+        add(slotsCard,label("Mỗi cặp có thông số riêng. Chọn Cặp 1 hoặc Cặp 2 để cấu hình và bật/tắt độc lập. Lưu thông số trước khi chuyển cặp.",12f,muted),4)
+        pairHeader=label("CẶP $slot • $selectedPair  /  DEMO  •  V4.0",12f,muted,true);add(root,pairHeader,0,4)
         val market=section(root,"")
         quoteHeader=label("GIÁ $selectedPair • DEMO",15f,textColor,true);add(market,quoteHeader,0,8)
         quote=label("—",33f,textColor,true);add(market,quote)
@@ -139,7 +166,7 @@ class Grid40Activity:Activity(){
         pairIndicator=label("Đang chọn: $selectedPair",16f,gold,true);add(scanCard,pairIndicator)
         add(scanCard,label("Top 4 tăng + top 4 giảm theo % • Futures USDT vĩnh cửu đang giao dịch • Không tự đổi cặp",12f,muted),4)
         scanButton=button("↻ QUÉT 8 CẶP",0xff304e74.toInt()){scanMarket()}
-        val btc=button("CHỌN BTCUSDT"){choosePair(DemoPairs.BTC)};pairButtons.add(btc)
+        val btc=button("CHỌN BTCUSDT"){choosePair(DemoPairs.BTC)};btc.tag=DemoPairs.BTC;pairButtons.add(btc)
         two(scanCard,scanButton,btc)
         scannerInfo=label("Chưa quét",12f,muted);add(scanCard,scannerInfo,8)
         moversList=col();add(scanCard,moversList,4)
@@ -164,8 +191,8 @@ class Grid40Activity:Activity(){
         add(control,button("CÀI ĐẶT PIN CHẠY NỀN"){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))},4)
         val aps=section(root,"KẾT NỐI BINANCE DEMO")
         val password=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        key=field(aps,"API Key Demo (HMAC)",prefs.getString("key","")?:"",password)
-        secret=field(aps,"API Secret Demo (HMAC)",prefs.getString("secret","")?:"",password)
+        key=field(aps,"API Key Demo (HMAC, dùng chung)",apiPrefs.getString("key","")?:"",password)
+        secret=field(aps,"API Secret Demo (HMAC, dùng chung)",apiPrefs.getString("secret","")?:"",password)
         key.transformationMethod=android.text.method.PasswordTransformationMethod.getInstance()
         secret.transformationMethod=android.text.method.PasswordTransformationMethod.getInstance()
         check(aps,"Hiện API và Secret • chặn chụp màn hình",false).setOnCheckedChangeListener{_,checked->
@@ -176,7 +203,7 @@ class Grid40Activity:Activity(){
             }
             if(!checked)window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         }
-        apiSaved=label(if(prefs.getString("key","").isNullOrBlank())"Chưa lưu API Demo" else "API Demo đã lưu mã hóa",13f,gold);add(aps,apiSaved,4)
+        apiSaved=label(if(apiPrefs.getString("key","").isNullOrBlank())"Chưa lưu API Demo" else "API Demo đã lưu mã hóa",13f,gold);add(aps,apiSaved,4)
         two(aps,button("LƯU API"){saveApi();status.text="Đã lưu API"},
             button("KIỂM TRA API"){
                 try{
@@ -192,7 +219,11 @@ class Grid40Activity:Activity(){
         add(aps,label("Dùng bộ API Key + Secret HMAC tạo tại Binance Demo. Không gửi khóa qua ảnh hoặc tin nhắn.",12f,muted),7)
         add(aps,label("API chỉ gửi đến demo-fapi.binance.com. Không có chế độ tiền thật, không mô phỏng giá.",12f,muted),7)
         emergencyButton=button("ĐÓNG KHẨN CẤP $selectedPair DEMO",0xffa82f43.toInt()){emergency()};add(aps,emergencyButton,8)
-        val risk=section(root,"CẤU HÌNH LƯỚI & BẢO VỆ")
+        val showSettings=check(root,"Hiện thông số cặp $slot",prefs.getBoolean(GridSlots.SHOW_SETTINGS,false))
+        val settingsGroup=col();add(root,settingsGroup)
+        settingsGroup.visibility=if(showSettings.isChecked)View.VISIBLE else View.GONE
+        showSettings.setOnCheckedChangeListener{_,checked->settingsGroup.visibility=if(checked)View.VISIBLE else View.GONE;prefs.edit().putBoolean(GridSlots.SHOW_SETTINGS,checked).apply()}
+        val risk=section(settingsGroup,"CẤU HÌNH LƯỚI & BẢO VỆ • CẶP $slot")
         step=field(risk,"Bước giá (%) • 0.01 – 100",prefs.getString("g40step","0.2")?:"0.2")
         leverage=field(risk,"Đòn bẩy • 1 – 5",prefs.getString("g40lev","1")?:"1",InputType.TYPE_CLASS_NUMBER)
         add(risk,label("Chốt lời từng lệnh: 2 ô lưới",13f,gold,true),7)
@@ -203,7 +234,7 @@ class Grid40Activity:Activity(){
         profit=field(risk,"TP tổng cố định (USDT) • 0 = tắt",prefs.getString("g40profit","0")?:"0")
         loss=field(risk,"SL tổng cố định (USDT, nhập số dương)",prefs.getString("g40loss","15")?:"15")
         add(risk,label("SL dự phòng được gửi tới Binance khi mở vị thế đầu tiên mỗi chiều; SL di động được theo dõi bởi bot.",12f,muted),8)
-        val grids=section(root,"30 Ô LƯỚI • TIỀN MỖI LỆNH")
+        val grids=section(settingsGroup,"30 Ô LƯỚI • TIỀN MỖI LỆNH")
         add(grids,label("Giá trị vị thế USDT từ 6; Binance có thể yêu cầu mức tối thiểu lớn hơn. Vuốt ngang để chỉnh toàn bộ.",12f,muted))
         val fillAll=field(grids,"Điền cùng giá trị cho cả 30 ô",prefs.getString("g40cell1","6")?:"6")
         add(grids,button("ÁP DỤNG CHO 30 Ô"){
@@ -231,29 +262,62 @@ class Grid40Activity:Activity(){
             add(grids,HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=true;addView(bar)},3)
         }
         add(grids,button("LƯU CẤU HÌNH 30 Ô",0xff304e74.toInt()){saveConfig();status.text="Đã lưu cấu hình"},8)
+        val histToggle=check(root,"Hiện nhật ký cặp $slot",false)
         val hist=section(root,"NHẬT KÝ GIAO DỊCH")
+        hist.visibility=View.GONE;histToggle.setOnCheckedChangeListener{_,checked->hist.visibility=if(checked)View.VISIBLE else View.GONE}
         log=label("Chưa có lệnh",13f,muted);add(hist,log)
         val scroll=ScrollView(this).apply{isFillViewport=true;addView(root)}
         setContentView(scroll)
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),40)
-        handler.post(refresh)
+        refreshSlots();handler.post(refresh)
     }
-    private fun canChangePair()=!Grid40Service.alive&&!Grid40Store.locked(prefs)
+    private fun refreshSlots(){
+        if(!::slotSummary1.isInitialized)return
+        for(i in 1..2){
+            val p=if(i==slot)prefs else otherPrefs
+            val saved=GridSlots.status(this,i)
+            val locked=Grid40Store.locked(p)
+            val running=Grid40Service.isAlive(i)
+            val enabled=i==1||GridSlots.secondEnabled(apiPrefs)||locked||running
+            val text=if(!enabled)"Cặp 2 • Chưa bật" else "Cặp $i • "+Grid40Store.tradeSymbol(p)+" • "+when{
+                running->"Đang hoạt động/kiểm tra"
+                locked->"Còn phiên cần đối chiếu"
+                else->"Đã dừng"
+            }+(saved.getString("pnl",null)?.takeIf{running&&!p.getBoolean(Grid40Store.PENDING,false)}?.let{" | P/L $it USDT"}?:"")
+            val target=if(i==1)slotSummary1 else slotSummary2
+            target.text=text;target.setTextColor(if(running)green else if(locked)red else textColor)
+        }
+        slot2Button.isEnabled=GridSlots.secondEnabled(apiPrefs)||Grid40Service.isAlive(2)||Grid40Store.locked(if(slot==2)prefs else otherPrefs)
+    }
+    private fun openSlot(target:Int){
+        if(target==slot)return
+        if(target==2)require(GridSlots.secondEnabled(apiPrefs)||Grid40Service.isAlive(2)||Grid40Store.locked(otherPrefs)){"Tích Bật cặp 2 trước"}
+        // Navigation does not interrupt the foreground service. Configuration saves remain explicit.
+        startActivity(Intent(this,GridSlots.activityClass(target)));finish()
+    }
+    private fun pairAvailable(pair:String,emergency:Boolean=false):Boolean{
+        val otherSlot=GridSlots.other(slot)
+        val reserved=Grid40Store.locked(otherPrefs)||Grid40Service.isAlive(otherSlot)||(!emergency&&GridSlots.secondEnabled(apiPrefs))
+        return GridSlots.compatible(pair,Grid40Store.tradeSymbol(otherPrefs),reserved)
+    }
+    private fun canChangePair()=!alive()&&!Grid40Store.locked(prefs)
     private fun choosePair(pair:String){
         DemoPairs.requireSymbol(pair)
         require(canChangePair()){"Dừng bot và xác nhận đã đóng vị thế/lệnh của phiên cũ trước khi đổi cặp"}
         if(pair==selectedPair)return
+        require(pairAvailable(pair)){"Cặp $pair đã được cặp ${GridSlots.other(slot)} chọn. Hãy chọn cặp khác."}
         check(pair==DemoPairs.BTC||movers.any{it.symbol==pair}){"Hãy quét lại thị trường"}
         AlertDialog.Builder(this).setTitle("Chọn $pair?")
             .setMessage("Chỉ đổi cặp được chọn, chưa mở lệnh. Bot sẽ dùng cấu hình lưới hiện tại; kiểm tra lại giá trị lệnh và TP/SL trước khi bật.")
             .setNegativeButton("Hủy",null).setPositiveButton("Chọn"){_,_->
                 try{
                     require(canChangePair()){"Phiên đã hoạt động hoặc còn vị thế chưa xác nhận"}
+                    require(pairAvailable(pair)){"Cặp đã được bot khác chọn"}
                     check(prefs.edit().putString(Grid40Store.SELECTED_PAIR,pair).remove(Grid40Store.SESSION_PAIR).commit()){"Không lưu được cặp"}
                     selectedPair=pair;priorQuote=null;lastQuoteAt=0L
                     quote.text="—";delta.text="Chờ giá $pair";quoteTime.text="Đang cập nhật giá"
-                    val ed=getSharedPreferences("grid40_status",MODE_PRIVATE).edit()
+                    val ed=slotStatus().edit()
                     for(k in listOf("pnl","anchor","cell","legs","peak","floor","serverStop","localStops","gridPrices","history","price","quoteTime","authDiag","tradePair","exchangePair","exchangePositions","exchangePositionTime"))ed.remove(k)
                     ed.putString("status","ĐÃ CHỌN $pair • Chưa bật bot").apply()
                     priceLabels.values.forEach{it.text="—"}
@@ -275,8 +339,8 @@ class Grid40Activity:Activity(){
                 add(info,label(m.symbol+"  "+(if(up)"+" else "")+m.percent.setScale(2,RoundingMode.HALF_UP).toPlainString()+"%",15f,color,true))
                 add(info,label("Giá "+DemoPairs.price(m.price)+" • KL "+m.volume.setScale(0,RoundingMode.HALF_UP).toPlainString()+" USDT",11f,muted),3)
                 line.addView(info,LinearLayout.LayoutParams(0,-2,1f))
-                val pick=button(if(m.symbol==selectedPair)"ĐÃ CHỌN" else "CHỌN",if(m.symbol==selectedPair)0xff069466.toInt() else 0xff304e74.toInt()){choosePair(m.symbol)}
-                pairButtons.add(pick);pick.isEnabled=canChangePair()&&m.symbol!=selectedPair
+                val pick=button(if(m.symbol==selectedPair)"ĐÃ CHỌN" else if(!pairAvailable(m.symbol))"CẶP KIA" else "CHỌN",if(m.symbol==selectedPair)0xff069466.toInt() else 0xff304e74.toInt()){choosePair(m.symbol)}
+                pick.tag=m.symbol;pairButtons.add(pick);pick.isEnabled=canChangePair()&&m.symbol!=selectedPair&&pairAvailable(m.symbol)
                 line.addView(pick,LinearLayout.LayoutParams(dp(92),-2).apply{marginStart=dp(5)})
                 add(moversList,line,5)
             }
@@ -306,16 +370,17 @@ class Grid40Activity:Activity(){
         }
     }
     private fun hasSession()=!prefs.getString(Grid40Store.ACTIVE,"").isNullOrBlank()
-    private fun canEdit()= !Grid40Service.alive&&!hasSession()
+    private fun canEdit()= !alive()&&!hasSession()
     private fun saveApi(){
         require(canEdit()){"Dừng phiên hiện tại trước khi đổi API"}
         val k=key.text.toString().trim();val s=secret.text.toString().trim()
         GridDemoSigning.validate(k,s)
-        val changed=k!=prefs.getString("key","")||s!=prefs.getString("secret","")
-        if(prefs.getBoolean("g40unresolved",false)||prefs.getBoolean(Grid40Store.PENDING,false))
-            require(k==prefs.getString("key","")&&s==prefs.getString("secret","")){"Còn vị thế chưa xác nhận; không thay đổi API"}
-        check(prefs.edit().putString("key",k).putString("secret",s).commit()){"Không lưu được API"}
-        if(changed)getSharedPreferences("grid40_status",MODE_PRIVATE).edit().remove("authDiag").apply()
+        val changed=k!=apiPrefs.getString("key","")||s!=apiPrefs.getString("secret","")
+        if(changed){
+            require(!Grid40Store.locked(prefs)&&!Grid40Store.locked(otherPrefs)&&!Grid40Service.isAlive(GridSlots.other(slot))){"Dừng và đối chiếu cả hai cặp trước khi thay API dùng chung"}
+            check(apiPrefs.edit().putString("key",k).putString("secret",s).commit()){"Không lưu được API"}
+            for(i in 1..2)GridSlots.status(this,i).edit().remove("authDiag").remove("exchangePositionTime").remove("exchangePositions").remove("exchangePair").apply()
+        }
         apiSaved.text="Đã lưu mã hóa • Key ${k.length} ký tự • Secret ${s.length} ký tự"
     }
     private fun saveConfig(){
@@ -333,46 +398,55 @@ class Grid40Activity:Activity(){
         for((cell,f) in inputs)ed.putString("g40cell$cell",f.text.toString())
         check(ed.commit()){"Không lưu được cấu hình"}
     }
-    private fun foreground(a:String,confirmedPair:String?=null){startForegroundService(Intent(this,Grid40Service::class.java).setAction(a).putExtra("confirmedPair",confirmedPair))}
-    private fun command(a:String){require(Grid40Service.alive){"Bot chưa chạy"};startService(Intent(this,Grid40Service::class.java).setAction(a))}
+    private fun foreground(a:String,confirmedPair:String?=null){startForegroundService(Intent(this,GridSlots.serviceClass(slot)).setAction(a).putExtra("confirmedPair",confirmedPair))}
+    private fun command(a:String){require(alive()){"Bot chưa chạy"};startService(Intent(this,GridSlots.serviceClass(slot)).setAction(a))}
     private fun startBot(){
         if(hasSession()){foreground(Grid40Service.RECOVER);return}
-        require(!Grid40Service.alive){"Bot đang hoạt động"}
+        require(!alive()){"Bot đang hoạt động"}
         require(!Grid40Store.locked(prefs)){"Còn phiên chưa xác nhận đóng. Kiểm tra Binance trước."}
-        saveConfig();saveApi()
+        if(slot==2)require(GridSlots.secondEnabled(apiPrefs)){"Tích Bật cặp 2 trước"}
         val pair=Grid40Store.tradeSymbol(prefs)
-        AlertDialog.Builder(this).setTitle("BẬT SUPPER MAN • $pair")
+        require(pairAvailable(pair)){"Cặp đã được bot kia chọn; chọn coin khác"}
+        saveConfig();saveApi()
+        AlertDialog.Builder(this).setTitle("BẬT CẶP $slot • $pair")
             .setMessage("Bot sẽ giao dịch $pair trên Binance Futures Demo. Không mở vị thế cặp này ngoài bot và không dùng API thật.")
             .setNegativeButton("Hủy",null).setPositiveButton("Bật"){_,_->foreground(Grid40Service.START_DEMO,pair)}.show()
     }
     private fun stopBot(){
-        if(!Grid40Service.alive&&!hasSession()){
+        if(!alive()&&!hasSession()){
             require(prefs.getBoolean("g40unresolved",false)||prefs.getBoolean(Grid40Store.PENDING,false)){"Bot đã dừng"};emergency();return
         }
         AlertDialog.Builder(this).setTitle("Tắt bot và đóng vị thế?")
             .setMessage("Đóng các vị thế do bot quản lý, hủy SL dự phòng khi vị thế đã hết, rồi dừng.")
             .setNegativeButton("Hủy",null).setPositiveButton("Đóng & tắt"){_,_->
-                if(Grid40Service.alive)command(Grid40Service.CLOSE) else{
+                if(alive())command(Grid40Service.CLOSE) else{
                     prefs.edit().putBoolean(Grid40Store.CLOSING,true).commit();foreground(Grid40Service.RECOVER)
                 }
             }.show()
     }
     private fun emergency(){
-        require(!Grid40Service.alive){"Nếu bot đang chạy, dùng nút Tắt bot"}
+        require(!alive()){"Nếu bot đang chạy, dùng nút Tắt bot"}
         val pair=Grid40Store.tradeSymbol(prefs)
+        require(pairAvailable(pair,true)){"Cặp này thuộc phiên bot kia. Không đóng nhầm vị thế."}
         AlertDialog.Builder(this).setTitle("Đóng khẩn cấp $pair Demo?")
             .setMessage("Đóng TOÀN BỘ vị thế $pair Demo bằng API đã lưu, kể cả vị thế tự mở; hủy SL do SUPPER MAN tạo cho cặp này.")
             .setNegativeButton("Hủy",null).setPositiveButton("Xác nhận"){_,_->foreground(Grid40Service.EMERGENCY,pair)}.show()
     }
     private fun refreshStatus(){
         if(!::status.isInitialized)return
-        val st=getSharedPreferences("grid40_status",MODE_PRIVATE)
+        val st=slotStatus()
         val statusText=st.getString("status","Chưa chạy")?:""
-        pairHeader.text="$selectedPair  /  BINANCE FUTURES DEMO  •  V3.3"
+        refreshSlots()
+        pairHeader.text="CẶP $slot • $selectedPair  /  DEMO  •  V4.0"
         quoteHeader.text="GIÁ $selectedPair • DEMO"
         pairIndicator.text="Đang chọn: $selectedPair"+if(canChangePair())"" else " • Khóa đổi cặp khi còn phiên"
         emergencyButton.text="ĐÓNG KHẨN CẤP $selectedPair DEMO"
-        for((i,b) in pairButtons.withIndex())b.isEnabled=canChangePair()&&(if(i==0)selectedPair!=DemoPairs.BTC else b.text!="ĐÃ CHỌN")
+        for((i,b) in pairButtons.withIndex()){
+            val pair=b.tag as? String?:continue
+            val available=pairAvailable(pair)
+            b.isEnabled=canChangePair()&&pair!=selectedPair&&available
+            if(i>0)b.text=if(pair==selectedPair)"ĐÃ CHỌN" else if(!available)"CẶP KIA" else "CHỌN"
+        }
         status.text=statusText
         val diag=st.getString("authDiag","Chưa kiểm tra API")?:""
         authResult.text=diag
@@ -394,13 +468,13 @@ class Grid40Activity:Activity(){
         exchangePositionTime.text=if(readAt>0) "Đọc lúc "+java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(readAt))+
             if(System.currentTimeMillis()-readAt>15000)" • Dữ liệu cũ, hãy đọc lại" else " • $selectedPair" else "Chưa xác nhận — kiểm tra trực tiếp trên sàn"
         readPositionsButton.isEnabled=canEdit()
-        val uncertain=prefs.getBoolean(Grid40Store.PENDING,false)||(!Grid40Service.alive&&!hasSession()&&prefs.getBoolean("g40unresolved",false))
+        val uncertain=prefs.getBoolean(Grid40Store.PENDING,false)||(!alive()&&!hasSession()&&prefs.getBoolean("g40unresolved",false))
         if(uncertain){
             pnl.text="CHƯA XÁC NHẬN";pnl.setTextColor(red)
             metrics.text="Có thể đã khớp lệnh • Kiểm tra vị thế $selectedPair trên Binance Demo\n"+(prefs.getString(Grid40Store.PENDING_ID,null)?.let{"Mã lệnh: $it"}?:"Không có mã lệnh lưu từ bản cũ")
             protection.text="SL dự phòng: CHƯA XÁC NHẬN • Kiểm tra trực tiếp trên sàn"
         }
-        startButton.isEnabled=!Grid40Service.alive&&!uncertain
+        startButton.isEnabled=!alive()&&!uncertain&&(hasSession()||pairAvailable(selectedPair))&&(slot==1||GridSlots.secondEnabled(apiPrefs)||hasSession())
         startButton.alpha=if(startButton.isEnabled)1f else 0.65f
     }
     override fun onStart(){
@@ -434,9 +508,15 @@ class Grid40Activity:Activity(){
     }
     override fun onResume(){
         super.onResume()
-        if(::prefs.isInitialized&&hasSession()&&!Grid40Service.alive&&prefs.getBoolean(Grid40Store.AUTORESTART,true))
-            try{foreground(Grid40Service.RECOVER)}catch(e:Exception){showError(e)}
+        if(::prefs.isInitialized)for(i in 1..2){
+            val p=if(i==slot)prefs else otherPrefs
+            if(!p.getString(Grid40Store.ACTIVE,"").isNullOrBlank()&&!Grid40Service.isAlive(i)&&p.getBoolean(Grid40Store.AUTORESTART,true)){
+                try{startForegroundService(Intent(this,GridSlots.serviceClass(i)).setAction(Grid40Service.RECOVER))}catch(e:Exception){showError(e)}
+            }
+        }
     }
     override fun onStop(){feed?.shutdownNow();feed=null;scanGeneration++;scanner?.shutdownNow();scanner=null;scanning=false;scanButton.isEnabled=true;super.onStop()}
     override fun onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy()}
 }
+
+class Grid40SecondActivity:Grid40Activity(){ override val slot=2 }

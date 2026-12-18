@@ -55,11 +55,16 @@ object Grid40Store {
     const val PENDING_ID="smPendingOrderId"
     fun locked(p:SharedPreferences)=!p.getString(ACTIVE,"").isNullOrBlank()||p.getBoolean(PENDING,false)||p.getBoolean("g40unresolved",false)
     fun tradeSymbol(p:SharedPreferences)=DemoPairs.selectedForSession(p.getString(SELECTED_PAIR,DemoPairs.BTC)?:DemoPairs.BTC,p.getString(SESSION_PAIR,null),locked(p))
-    fun prefs(context:Context):SharedPreferences {
+    @Synchronized fun prefs(context:Context,slot:Int=1):SharedPreferences {
         val m=MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-        return EncryptedSharedPreferences.create(context,"smartgrid_secure",m,
+        val result=EncryptedSharedPreferences.create(context,GridSlots.secureName(slot),m,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+        if(slot==2&&!result.contains(SELECTED_PAIR)){
+            val primary=tradeSymbol(prefs(context,1))
+            check(result.edit().putString(SELECTED_PAIR,if(primary=="ETHUSDT")DemoPairs.BTC else "ETHUSDT").commit()){"Không khởi tạo được cặp 2"}
+        }
+        return result
     }
     fun clear(p:SharedPreferences) {
         val ed=p.edit().remove(ACTIVE).remove(CHECKPOINT).remove(PAUSED).remove(CLOSING)
