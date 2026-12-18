@@ -54,6 +54,24 @@ class Grid40Service:Service(){
     runCatching{getSystemService(NotificationManager::class.java).notify((System.currentTimeMillis()%1000000000).toInt()+10000,n)}
  }
  private fun statusPrefs()=getSharedPreferences("grid40_status",MODE_PRIVATE)
+ private fun publishPositionSnapshot(symbol:String,rows:JSONArray){
+    val lines=mutableListOf<String>()
+    for(i in 0 until rows.length()){
+        val pos=rows.getJSONObject(i)
+        val qty=BigDecimal(pos.getString("positionAmt")).abs()
+        val volume=pos.optString("notional","").toBigDecimalOrNull()?.abs()?.let{fmt(it)+" USDT"}?:"—"
+        val entry=pos.optString("entryPrice","").toBigDecimalOrNull()?.takeIf{it.signum()>0}?.let{DemoPairs.price(it)}?:"—"
+        val pnl=pos.optString("unRealizedProfit","").toBigDecimalOrNull()?.let{fmt(it)+" USDT"}?:"—"
+        lines.add(pos.getString("positionSide")+" • "+DemoPairs.price(qty)+" coin • "+volume+"\nGiá vào: "+entry+" | P/L: "+pnl)
+    }
+    statusPrefs().edit().putString("exchangePair",symbol).putString("exchangePositions",if(lines.isEmpty())"Không có vị thế mở (sàn xác nhận)" else lines.joinToString("\n"))
+        .putLong("exchangePositionTime",System.currentTimeMillis()).apply()
+ }
+ private fun accountApi(symbol:String,p:android.content.SharedPreferences)=GridDemoApi(
+    p.getString("key","")?:"",p.getString("secret","")?:"",symbol,
+    journal={id->check(p.edit().putString(Grid40Store.PENDING_ID,id).commit()){"Không lưu được mã lệnh đang gửi"}},
+    onPositions={rows->publishPositionSnapshot(symbol,rows)}
+ )
  private fun notification(message:String)=NotificationCompat.Builder(this,CHANNEL)
     .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("SUPPER MAN Demo")
     .setContentIntent(PendingIntent.getActivity(this,0,Intent(this,Grid40Activity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
@@ -111,9 +129,7 @@ class Grid40Service:Service(){
             if(action==CHECK||action==EMERGENCY){
                 val symbol=Grid40Store.tradeSymbol(p)
                 if(action==EMERGENCY)check(intent?.getStringExtra("confirmedPair")==symbol){"Cặp đã thay đổi; xác nhận đóng lại"}
-                val api=GridDemoApi(p.getString("key","")?:"",p.getString("secret","")?:"",symbol){id->
-                    check(p.edit().putString(Grid40Store.PENDING_ID,id).commit()){"Không lưu được mã lệnh đang gửi"}
-                }
+                val api=accountApi(symbol,p)
                 if(action==CHECK){
                     val steps=mutableListOf<String>()
                     api.checkConnection { step ->
@@ -149,6 +165,12 @@ class Grid40Service:Service(){
                 statusPrefs().edit().putString("authDiag",diag+"\n✗ "+(e.message?:"Không rõ lỗi")).apply()
             }
             showStatus(message);alert("SUPPER MAN • Lỗi an toàn",message)
+            if(unresolved&&action!=CHECK){
+                // Read only. The saved order is never resubmitted after an ambiguous fill.
+                runCatching{accountApi(Grid40Store.tradeSymbol(p),p).positions()}.onFailure{
+                    statusPrefs().edit().remove("exchangePositionTime").putString("exchangePositions","Không đọc được vị thế hiện tại; kiểm tra trực tiếp trên Binance Demo").apply()
+                }
+            }
         }finally{
             releaseWake()
             statusPrefs().edit().putBoolean("running",false).apply()
@@ -184,9 +206,7 @@ class Grid40Service:Service(){
     val key=p.getString("key","")?:"";val secret=p.getString("secret","")?:""
     require(key.isNotBlank()&&secret.isNotBlank()){"Chưa lưu API Demo"}
     val symbol=Grid40Store.tradeSymbol(p)
-    val api=GridDemoApi(key,secret,symbol){id->
-        check(p.edit().putString(Grid40Store.PENDING_ID,id).commit()){"Không lưu được mã lệnh đang gửi"}
-    }
+    val api=accountApi(symbol,p)
     val market=GridDemoApi("","",symbol)
     val config=Grid40Config(step,sizes,loss,profit,lev,p.getBoolean("g40every",false),DemoPairs.configMode(START_DEMO,symbol),
        Grid40Config.fingerprint(key,secret),trail,activation,giveback)
@@ -346,7 +366,7 @@ class Grid40Service:Service(){
  override fun onTimeout(startId:Int,fgsType:Int){showStatus("Android giới hạn thời gian chạy nền • Mở ứng dụng để khôi phục");alert("BOT cần khôi phục","Android đã giới hạn dịch vụ. Mở ứng dụng để tiếp tục.");stopSelf()}
 }
 
-internal class GridDemoApi(private val key:String,secret:String,private val symbol:String=DemoPairs.BTC,private val journal:((String)->Unit)?=null){
+internal class GridDemoApi(private val key:String,secret:String,private val symbol:String=DemoPairs.BTC,private val journal:((String)->Unit)?=null,private val onPositions:((JSONArray)->Unit)?=null){
  init { DemoPairs.requireSymbol(symbol) }
  private val base="https://demo-fapi.binance.com"
  private val http=OkHttpClient.Builder().retryOnConnectionFailure(false).callTimeout(12,TimeUnit.SECONDS).build()
@@ -445,6 +465,7 @@ internal class GridDemoApi(private val key:String,secret:String,private val symb
         check(obj.getString("symbol")==symbol){"Binance trả về vị thế khác cặp $symbol"}
         if(BigDecimal(obj.optString("positionAmt","0")).signum()!=0)output.put(obj)
     }
+    onPositions?.invoke(output)
     return output
  }
  private fun checkPairRows(rows:JSONArray):JSONArray {

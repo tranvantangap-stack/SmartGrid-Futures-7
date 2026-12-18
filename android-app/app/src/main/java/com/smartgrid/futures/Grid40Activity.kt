@@ -49,6 +49,9 @@ class Grid40Activity:Activity(){
     private lateinit var delta:TextView
     private lateinit var quoteTime:TextView
     private lateinit var pnl:TextView
+    private lateinit var exchangePositionText:TextView
+    private lateinit var exchangePositionTime:TextView
+    private lateinit var readPositionsButton:Button
     private lateinit var metrics:TextView
     private lateinit var protection:TextView
     private lateinit var log:TextView
@@ -144,6 +147,11 @@ class Grid40Activity:Activity(){
         pnl=label("— USDT",28f,textColor,true);add(pCard,pnl)
         metrics=label("Lượt: —  |  Ô: —\nLONG —  |  SHORT —",14f,textColor);add(pCard,metrics,4)
         protection=label("Bảo vệ tổng: —\nSL di động: —\nSL dự phòng Binance: —",12f,muted);add(pCard,protection,7)
+        val exchangeCard=section(root,"VỊ THẾ THỰC TẾ • BINANCE DEMO")
+        exchangePositionText=label("Chưa đọc dữ liệu sàn",14f,textColor,true);add(exchangeCard,exchangePositionText)
+        exchangePositionTime=label("Dữ liệu này tách riêng với lưới nội bộ",12f,muted);add(exchangeCard,exchangePositionTime,5)
+        readPositionsButton=button("ĐỌC VỊ THẾ TRÊN SÀN"){saveApi();s.edit().putString("authDiag","Đang đọc vị thế Demo…").apply();foreground(Grid40Service.CHECK)}
+        add(exchangeCard,readPositionsButton,8)
         val control=section(root,"BẢNG ĐIỀU KHIỂN")
         status=label("Chưa chạy",14f,textColor,true);add(control,status)
         startButton=button("▶ BẬT BOT",red){startBot()}
@@ -246,7 +254,7 @@ class Grid40Activity:Activity(){
                     selectedPair=pair;priorQuote=null;lastQuoteAt=0L
                     quote.text="—";delta.text="Chờ giá $pair";quoteTime.text="Đang cập nhật giá"
                     val ed=getSharedPreferences("grid40_status",MODE_PRIVATE).edit()
-                    for(k in listOf("pnl","anchor","cell","legs","peak","floor","serverStop","localStops","gridPrices","history","price","quoteTime","authDiag","tradePair"))ed.remove(k)
+                    for(k in listOf("pnl","anchor","cell","legs","peak","floor","serverStop","localStops","gridPrices","history","price","quoteTime","authDiag","tradePair","exchangePair","exchangePositions","exchangePositionTime"))ed.remove(k)
                     ed.putString("status","ĐÃ CHỌN $pair • Chưa bật bot").apply()
                     priceLabels.values.forEach{it.text="—"}
                     refreshStatus();renderMovers()
@@ -380,6 +388,12 @@ class Grid40Activity:Activity(){
         if(lastQuoteAt>0&&System.currentTimeMillis()-lastQuoteAt>12000){
             quoteTime.text="MẤT KẾT NỐI • Giá cũ";quoteTime.setTextColor(red)
         }
+        val samePair=st.getString("exchangePair","")==selectedPair
+        val readAt=if(samePair)st.getLong("exchangePositionTime",0) else 0L
+        exchangePositionText.text=if(samePair)st.getString("exchangePositions","Chưa đọc dữ liệu sàn") else "Chưa đọc vị thế $selectedPair"
+        exchangePositionTime.text=if(readAt>0) "Đọc lúc "+java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(readAt))+
+            if(System.currentTimeMillis()-readAt>15000)" • Dữ liệu cũ, hãy đọc lại" else " • $selectedPair" else "Chưa xác nhận — kiểm tra trực tiếp trên sàn"
+        readPositionsButton.isEnabled=canEdit()
         val uncertain=prefs.getBoolean(Grid40Store.PENDING,false)||(!Grid40Service.alive&&!hasSession()&&prefs.getBoolean("g40unresolved",false))
         if(uncertain){
             pnl.text="CHƯA XÁC NHẬN";pnl.setTextColor(red)
