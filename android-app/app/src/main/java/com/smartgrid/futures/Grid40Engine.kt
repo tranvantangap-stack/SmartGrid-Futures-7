@@ -1,8 +1,5 @@
 package com.smartgrid.futures
 
-import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -10,8 +7,8 @@ import java.math.RoundingMode
  * Pure deterministic grid engine. No exchange orders are sent from this class.
  * Level 0 is an anchor. +/-1 through +/-20 are independently configured entries.
  * A filled order exits two grid levels later, or on retrace to its entry level.
- * Each cell may open at most twice per trading session; never re-open that
- * particular cell if its trade has returned and closed.
+ * Each cell may open at most twice per trading session; after the second
+ * opening, the cell cannot be used again in that session.
  */
 data class GridLeg(
     val cell: Int,
@@ -29,7 +26,6 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
         require(allowedRounds in 1..2)
     }
     val legs = mutableListOf<GridLeg>()
-    val finishedCells = mutableSetOf<Int>()
     val openedCount = mutableMapOf<Int,Int>()
     var initialDirection = 0
     var maxPositiveCell = 0
@@ -43,13 +39,14 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
     fun plan(price: BigDecimal): List<GridSignal> {
         val level = level(price)
         val signals = mutableListOf<GridSignal>()
+        val closingCells = mutableSetOf<Int>()
         // Close in original entry direction at two-level profit or
         // retracement to the entry level after an excursion.
         for (leg in legs.filter { it.state == "OPEN" }) {
             val takeProfit = if (leg.cell > 0) level >= leg.cell + 2 else level <= leg.cell - 2
             val retrace = if (leg.cell > 0) level <= leg.cell && maxPositiveCell > leg.cell
                           else level >= leg.cell && minNegativeCell < leg.cell
-            if (takeProfit || retrace) signals.add(GridSignal("CLOSE",leg.cell,leg.side,leg.sizeUsdt))
+            if (takeProfit || retrace) { signals.add(GridSignal("CLOSE",leg.cell,leg.side,leg.sizeUsdt)); closingCells.add(leg.cell) }
         }
         val sign = when {
             level > 0 -> 1
@@ -61,7 +58,7 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
             for (cell in path) {
                 val money = sizes[cell] ?: BigDecimal.ZERO
                 if (money >= BigDecimal("6") && (openedCount[cell] ?: 0) < allowedRounds
-                    && cell !in finishedCells
+                    && cell !in closingCells
                     && legs.none { it.cell == cell && it.state == "OPEN" }) {
                     signals.add(GridSignal("OPEN",cell,if(cell>0)"LONG" else "SHORT",money))
                 }
@@ -74,7 +71,7 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
             legs.add(GridLeg(signal.cell,signal.side,executedPrice,signal.size,qty))
             openedCount[signal.cell] = (openedCount[signal.cell] ?: 0)+1
         } else {
-            legs.firstOrNull { it.cell == signal.cell && it.side == signal.side && it.state == "OPEN" }?.let { it.state = "CLOSED"; finishedCells.add(signal.cell) }
+            legs.firstOrNull { it.cell == signal.cell && it.side == signal.side && it.state == "OPEN" }?.state = "CLOSED"
         }
     }
     fun observed(price: BigDecimal) {
