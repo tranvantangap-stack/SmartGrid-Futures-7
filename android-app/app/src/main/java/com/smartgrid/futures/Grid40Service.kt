@@ -110,6 +110,15 @@ class Grid40Service:Service(){
         while(currentCoroutineContext().isActive){
             if(!paused){
                 val price=market.price()
+                if(api!=null) {
+                    val prePnl=api.pnl()
+                    if((profit>BigDecimal.ZERO && prePnl>=profit) || prePnl<=loss.negate()){
+                        paused=true
+                        api.closeAll()
+                        showStatus(if(prePnl<=loss.negate()) "DỪNG: ĐẠT NGƯỠNG LỖ" else "ĐÃ ĐÓNG: ĐẠT NGƯỠNG LỜI")
+                        break
+                    }
+                }
                 // Fail closed on price gaps: do not initiate a market order at a
                 // crossed intermediate level if price skipped the actual cell.
                 if(kotlin.math.abs(engine.level(price)-engine.lastCell)>2){
