@@ -31,7 +31,8 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
     val legs = mutableListOf<GridLeg>()
     val openedCount = mutableMapOf<Int,Int>()
     var initialDirection = 0
-    var maxAbsCell = 0
+    var maxPositiveCell = 0
+    var minNegativeCell = 0
     var lastCell = 0
     fun level(price: BigDecimal): Int {
         val delta = price.subtract(anchor).multiply(BigDecimal("100")).divide(anchor.multiply(stepPct), 12, RoundingMode.HALF_UP)
@@ -45,8 +46,8 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
         // retracement to the entry level after an excursion.
         for (leg in legs.filter { it.state == "OPEN" }) {
             val takeProfit = if (leg.cell > 0) level >= leg.cell + 2 else level <= leg.cell - 2
-            val retrace = if (leg.cell > 0) level <= leg.cell && maxAbsCell > leg.cell
-                          else level >= leg.cell && maxAbsCell > -leg.cell
+            val retrace = if (leg.cell > 0) level <= leg.cell && maxPositiveCell > leg.cell
+                          else level >= leg.cell && minNegativeCell < leg.cell
             if (takeProfit || retrace) signals.add(GridSignal("CLOSE",leg.cell,leg.side,leg.sizeUsdt))
         }
         val sign = when {
@@ -54,7 +55,7 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
             level < 0 -> -1
             else -> 0
         }
-        if (sign != 0 && (initialDirection == 0 || initialDirection == sign || maxAbsCell >= 1)) {
+        if (sign != 0 && (initialDirection == 0 || initialDirection == sign || maxPositiveCell > 0 || minNegativeCell < 0)) {
             val path = if (level > 0) (1..level).toList() else (-1 downTo level).toList()
             for (cell in path) {
                 val money = sizes[cell] ?: BigDecimal.ZERO
@@ -76,8 +77,8 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
     }
     fun observed(price: BigDecimal) {
         val l=level(price)
-        if (l>maxAbsCell) maxAbsCell=l
-        if (-l>maxAbsCell) maxAbsCell=-l
+        if (l>maxPositiveCell) maxPositiveCell=l
+        if (l<minNegativeCell) minNegativeCell=l
         lastCell=l
     }
 }
