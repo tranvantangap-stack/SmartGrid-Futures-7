@@ -110,6 +110,12 @@ class Grid40Service:Service(){
         while(currentCoroutineContext().isActive){
             if(!paused){
                 val price=market.price()
+                // Fail closed on price gaps: do not initiate a market order at a
+                // crossed intermediate level if price skipped the actual cell.
+                if(kotlin.math.abs(engine.level(price)-engine.lastCell)>2){
+                    paused=true
+                    error("Giá nhảy hơn 2 bước; ngừng để kiểm tra vị thế.")
+                }
                 // Exchange-side positions must be reconciled; do not assume a missing order failed.
                 if(api!=null && hasPlacedOrders && api.positions().length()==0 && engine.legs.any{it.state=="OPEN"})
                     error("Vị thế thay đổi ngoài bot. Dừng để kiểm tra.")
