@@ -9,8 +9,8 @@ android {
         applicationId = "com.smartgrid.futures.supperman"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "3.0-demo"
+        versionCode = 2
+        versionName = "3.1-demo-auth"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

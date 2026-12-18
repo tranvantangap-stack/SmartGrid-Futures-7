@@ -14,13 +14,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.net.URLEncoder
 import java.util.UUID
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
 import java.util.concurrent.TimeUnit
 import java.io.IOException
 
@@ -89,7 +87,7 @@ class Grid40Service:Service(){
     if(action !in starts+listOf(CHECK,EMERGENCY)||(requested==null&&!p.getBoolean(Grid40Store.AUTORESTART,true))){
         startForeground(ID,notification("Không có phiên hoạt động"));stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY
     }
-    if(action==CHECK&&saved.isNotBlank()){startForeground(ID,notification("Có phiên cần khôi phục"));showStatus("Có phiên cần khôi phục trước khi kiểm tra API");stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY}
+    if(action==CHECK&&saved.isNotBlank()){startForeground(ID,notification("Có phiên cần khôi phục"));val msg="Có phiên cần khôi phục trước khi kiểm tra API";statusPrefs().edit().putString("authDiag",msg).apply();showStatus(msg);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY}
     paused=if(recovering)p.getBoolean(Grid40Store.PAUSED,false) else false
     closeRequested=if(recovering)p.getBoolean(Grid40Store.CLOSING,false) else false
     stopRequested=false
@@ -104,13 +102,22 @@ class Grid40Service:Service(){
             holdWake()
             if(action==CHECK||action==EMERGENCY){
                 val api=GridDemoApi(p.getString("key","")?:"",p.getString("secret","")?:"")
-                api.checkConnection();api.openAlgoOrders()
-                if(action==EMERGENCY){
+                if(action==CHECK){
+                    val steps=mutableListOf<String>()
+                    api.checkConnection { step ->
+                        steps.add(step)
+                        statusPrefs().edit().putString("authDiag",steps.joinToString("\n")).apply()
+                        showStatus("KIỂM TRA API • $step")
+                    }
+                    statusPrefs().edit().putString("authDiag",steps.joinToString("\n")+"\n✓ KẾT NỐI DEMO THÀNH CÔNG").apply()
+                    showStatus("API DEMO KẾT NỐI THÀNH CÔNG • Hedge Mode đã bật")
+                }else{
+                    api.checkConnection()
                     Grid40Store.clear(p)
                     check(p.edit().putBoolean(Grid40Store.PENDING,true).putBoolean("g40unresolved",true).commit()){"Không lưu được yêu cầu đóng"}
                     api.closeAll();api.cancelOurBackups();p.edit().putBoolean("g40unresolved",false).putBoolean(Grid40Store.PENDING,false).commit()
                     showStatus("ĐÃ ĐÓNG toàn bộ BTCUSDT Demo; kiểm tra lệnh chờ trên Binance.")
-                }else showStatus("API DEMO KẾT NỐI THÀNH CÔNG • Hedge Mode đã bật")
+                }
             }else{
                 runGrid(recovering)
                 Grid40Store.clear(p)
@@ -120,6 +127,10 @@ class Grid40Service:Service(){
             // A pending or externally modified position must never trigger a fresh session automatically.
             if(action in starts)p.edit().remove(Grid40Store.ACTIVE).commit()
             val message="BỊ LỖI — NGỪNG MỞ LỆNH: "+(e.message?:"Không rõ lỗi")+" | Kiểm tra vị thế Demo."
+            if(action==CHECK){
+                val diag=statusPrefs().getString("authDiag","").orEmpty()
+                statusPrefs().edit().putString("authDiag",diag+"\n✗ "+(e.message?:"Không rõ lỗi")).apply()
+            }
             showStatus(message);alert("SUPPER MAN • Lỗi an toàn",message)
         }finally{
             releaseWake()
@@ -324,7 +335,6 @@ internal class GridDemoApi(private val key:String,secret:String){
  private var minQty=BigDecimal("0.001")
  private var minNot=BigDecimal.ZERO
  private var tickSize=BigDecimal.ZERO
- private fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
  private fun request(path:String):String{
     http.newCall(Request.Builder().url(base+path).get().build()).execute().use{
         val body=it.body?.string().orEmpty()
@@ -334,19 +344,36 @@ internal class GridDemoApi(private val key:String,secret:String){
  }
  fun price()=BigDecimal(JSONObject(request("/fapi/v1/ticker/price?symbol=$symbol")).getString("price"))
  fun klines(interval:String)=JSONArray(request("/fapi/v1/klines?symbol=$symbol&interval=$interval&limit=8"))
- fun syncTime(){offset=JSONObject(request("/fapi/v1/time")).getLong("serverTime")-System.currentTimeMillis();lastSync=System.currentTimeMillis()}
+ fun syncTime(){val t0=System.currentTimeMillis();val server=JSONObject(request("/fapi/v1/time")).getLong("serverTime");val t1=System.currentTimeMillis();offset=server-(t0+(t1-t0)/2);lastSync=t1}
  private fun signed(method:String,path:String,params:List<Pair<String,String>> = emptyList()):String {
-    require(key.isNotBlank()&&secretBytes.isNotEmpty()){"Thiếu API Demo"}
+    GridDemoSigning.validate(key,secretBytes.toString(Charsets.UTF_8))
     if(kotlin.math.abs(System.currentTimeMillis()-lastSync)>60000)syncTime()
     val items=params+listOf("timestamp" to (System.currentTimeMillis()+offset).toString(),"recvWindow" to "10000")
-    val query=items.joinToString("&"){enc(it.first)+"="+enc(it.second)}
-    val m=Mac.getInstance("HmacSHA256");m.init(SecretKeySpec(secretBytes,"HmacSHA256"))
-    val sig=m.doFinal(query.toByteArray()).joinToString(""){"%02x".format(it)}
-    val req=Request.Builder().url(base+path+"?"+query+"&signature="+sig).header("X-MBX-APIKEY",key)
-    if(method=="GET")req.get() else if(method=="DELETE")req.delete() else req.post(RequestBody.create(null,ByteArray(0)))
+    val unsigned=GridDemoSigning.unsigned(base,path,items)
+    val query=checkNotNull(unsigned.encodedQuery)
+    val sig=GridDemoSigning.sign(secretBytes,query)
+    val req=Request.Builder().header("X-MBX-APIKEY",key)
+    if(method=="POST"){
+        req.url(base+path).post((query+"&signature="+sig).toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+    }else{
+        req.url(unsigned.newBuilder().addQueryParameter("signature",sig).build())
+        if(method=="GET")req.get() else req.delete()
+    }
     http.newCall(req.build()).execute().use{
         val body=it.body?.string().orEmpty()
-        if(!it.isSuccessful){if(method=="GET"&&(it.code>=500||it.code==429))throw IOException("Binance HTTP "+it.code);error("Binance API ${it.code}: $body")}
+        if(!it.isSuccessful){
+            val code=runCatching{JSONObject(body).optInt("code",0)}.getOrDefault(0)
+            val hint=when(code){
+                -2014->"API Key sai định dạng. Tạo bộ khóa HMAC Futures Demo mới, sao chép đầy đủ."
+                -2015->"Kiểm tra API Key, quyền Futures Demo và giới hạn IP."
+                -1022->"Chữ ký không hợp lệ. Kiểm tra Secret cùng bộ API Key HMAC Demo."
+                -1021->"Lệch thời gian xác thực; kiểm tra kết nối và giờ điện thoại."
+                else->"Binance từ chối yêu cầu."
+            }
+            val detail="Binance Demo $method $path • HTTP ${it.code} • mã $code • $hint"
+            if(method=="GET"&&(it.code>=500||it.code==429))throw IOException(detail)
+            error(detail)
+        }
         return body
     }
  }
@@ -508,10 +535,17 @@ internal class GridDemoApi(private val key:String,secret:String){
     }
     return n
  }
- fun checkConnection(){
-    syncTime()
-    check(JSONObject(signed("GET","/fapi/v1/positionSide/dual")).optBoolean("dualSidePosition")){"API kết nối được nhưng chưa bật Hedge Mode"}
-    positions()
+ fun checkConnection(progress:(String)->Unit={}){
+    GridDemoSigning.validate(key,secretBytes.toString(Charsets.UTF_8))
+    progress("✓ API và Secret có định dạng nhập hợp lệ")
+    syncTime();progress("✓ Máy chủ Demo • đồng bộ thời gian")
+    val hedge=JSONObject(signed("GET","/fapi/v1/positionSide/dual")).getBoolean("dualSidePosition")
+    progress("✓ Binance đã chấp nhận API Key và chữ ký HMAC")
+    val pos=positions();progress("✓ Đọc vị thế BTCUSDT: ${pos.length()} vị thế")
+    val orders=openOrders();progress("✓ Đọc lệnh thường: ${orders.length()}")
+    val conditional=openAlgoOrders();progress("✓ Đọc lệnh điều kiện: ${conditional.length()}")
+    check(hedge){"API đã xác thực nhưng Hedge Mode đang tắt. Hãy bật chế độ hai chiều trên Binance Demo."}
+    progress("✓ Hedge Mode đang bật")
  }
  fun closeAll(){
     // This function closes all BTCUSDT positions in this account, including manually opened ones.

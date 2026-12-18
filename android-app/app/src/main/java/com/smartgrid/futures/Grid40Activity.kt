@@ -40,6 +40,7 @@ class Grid40Activity:Activity(){
     private lateinit var protection:TextView
     private lateinit var log:TextView
     private lateinit var apiSaved:TextView
+    private lateinit var authResult:TextView
     private lateinit var key:EditText
     private lateinit var secret:EditText
     private lateinit var step:EditText
@@ -111,7 +112,7 @@ class Grid40Activity:Activity(){
         if(s.getBoolean("running",false)&&!Grid40Service.alive)s.edit().putBoolean("running",false).putString("status",if(hasSession())"Phiên lưu đang chờ khôi phục" else "BOT ĐÃ DỪNG").apply()
         val root=col().apply{setPadding(dp(13),dp(10),dp(13),dp(24));setBackgroundColor(bg)}
         add(root,label("SUPPER MAN",32f,gold,true))
-        add(root,label("BTCUSDT  /  BINANCE FUTURES DEMO",12f,muted,true),0,4)
+        add(root,label("BTCUSDT  /  BINANCE FUTURES DEMO  •  V3.1",12f,muted,true),0,4)
         val market=section(root,"GIÁ BTCUSDT • DEMO")
         quote=label("—",33f,textColor,true);add(market,quote)
         delta=label("Chờ báo giá trực tiếp",14f,muted);add(market,delta,3)
@@ -131,15 +132,33 @@ class Grid40Activity:Activity(){
         autoRestart.setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean(Grid40Store.AUTORESTART,checked).commit()}
         add(control,button("CÀI ĐẶT PIN CHẠY NỀN"){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))},4)
         val aps=section(root,"KẾT NỐI BINANCE DEMO")
-        key=field(aps,"API Key Demo",prefs.getString("key","")?:"",InputType.TYPE_CLASS_TEXT)
-        secret=field(aps,"API Secret Demo",prefs.getString("secret","")?:"",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        check(aps,"Hiện Secret Key",false).setOnCheckedChangeListener{_,checked->
-            secret.transformationMethod=if(checked)null else android.text.method.PasswordTransformationMethod.getInstance()
-            secret.setSelection(secret.text.length)
+        val password=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        key=field(aps,"API Key Demo (HMAC)",prefs.getString("key","")?:"",password)
+        secret=field(aps,"API Secret Demo (HMAC)",prefs.getString("secret","")?:"",password)
+        key.transformationMethod=android.text.method.PasswordTransformationMethod.getInstance()
+        secret.transformationMethod=android.text.method.PasswordTransformationMethod.getInstance()
+        check(aps,"Hiện API và Secret • chặn chụp màn hình",false).setOnCheckedChangeListener{_,checked->
+            if(checked)window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            for(f in listOf(key,secret)){
+                f.transformationMethod=if(checked)null else android.text.method.PasswordTransformationMethod.getInstance()
+                f.setSelection(f.text.length)
+            }
+            if(!checked)window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         }
         apiSaved=label(if(prefs.getString("key","").isNullOrBlank())"Chưa lưu API Demo" else "API Demo đã lưu mã hóa",13f,gold);add(aps,apiSaved,4)
-        two(aps,button("LƯU API"){saveApi();apiSaved.text="Đã lưu API Demo mã hóa";status.text="Đã lưu API"},
-            button("KIỂM TRA API"){saveApi();foreground(Grid40Service.CHECK)})
+        two(aps,button("LƯU API"){saveApi();status.text="Đã lưu API"},
+            button("KIỂM TRA API"){
+                try{
+                    saveApi()
+                    s.edit().putString("authDiag","Đang kiểm tra kết nối chỉ đọc…").apply()
+                    foreground(Grid40Service.CHECK)
+                }catch(e:Exception){
+                    s.edit().putString("authDiag","✗ "+(e.message?:"Không rõ lỗi")).apply()
+                    throw e
+                }
+            })
+        authResult=label("Chưa kiểm tra API",13f,muted);add(aps,authResult,10)
+        add(aps,label("Dùng bộ API Key + Secret HMAC tạo tại Binance Demo. Không gửi khóa qua ảnh hoặc tin nhắn.",12f,muted),7)
         add(aps,label("API chỉ gửi đến demo-fapi.binance.com. Không có chế độ tiền thật, không mô phỏng giá.",12f,muted),7)
         add(aps,button("ĐÓNG KHẨN CẤP BTCUSDT DEMO",0xffa82f43.toInt()){emergency()},8)
         val risk=section(root,"CẤU HÌNH LƯỚI & BẢO VỆ")
@@ -194,10 +213,13 @@ class Grid40Activity:Activity(){
     private fun saveApi(){
         require(canEdit()){"Dừng phiên hiện tại trước khi đổi API"}
         val k=key.text.toString().trim();val s=secret.text.toString().trim()
-        require(k.isNotBlank()&&s.isNotBlank()){"Nhập đủ API Key và Secret Key Demo"}
+        GridDemoSigning.validate(k,s)
+        val changed=k!=prefs.getString("key","")||s!=prefs.getString("secret","")
         if(prefs.getBoolean("g40unresolved",false)||prefs.getBoolean(Grid40Store.PENDING,false))
             require(k==prefs.getString("key","")&&s==prefs.getString("secret","")){"Còn vị thế chưa xác nhận; không thay đổi API"}
         check(prefs.edit().putString("key",k).putString("secret",s).commit()){"Không lưu được API"}
+        if(changed)getSharedPreferences("grid40_status",MODE_PRIVATE).edit().remove("authDiag").apply()
+        apiSaved.text="Đã lưu mã hóa • Key ${k.length} ký tự • Secret ${s.length} ký tự"
     }
     private fun saveConfig(){
         require(canEdit()){"Dừng phiên trước khi đổi cấu hình"}
@@ -247,6 +269,9 @@ class Grid40Activity:Activity(){
         val st=getSharedPreferences("grid40_status",MODE_PRIVATE)
         val statusText=st.getString("status","Chưa chạy")?:""
         status.text=statusText
+        val diag=st.getString("authDiag","Chưa kiểm tra API")?:""
+        authResult.text=diag
+        authResult.setTextColor(if(diag.contains("✗"))red else if(diag.contains("THÀNH CÔNG"))green else muted)
         status.setTextColor(if(statusText.contains("LỖI")||statusText.contains("MẤT KẾT NỐI"))red else if(st.getBoolean("running",false))green else muted)
         val n=st.getString("pnl","—")?:"—";pnl.text="$n USDT";pnl.setTextColor(if(n.startsWith("-"))red else if(n=="—")textColor else green)
         metrics.text="Neo 0: "+st.getString("anchor","—")+"  |  Ô: "+st.getString("cell","—")+"\n"+st.getString("legs","LONG — | SHORT —")
