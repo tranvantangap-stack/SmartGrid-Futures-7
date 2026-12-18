@@ -54,7 +54,7 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
             else -> 0
         }
         if (sign != 0 && (initialDirection == 0 || initialDirection == sign || maxPositiveCell > 0 || minNegativeCell < 0)) {
-            val path = if (level > 0) (1..level).toList() else (-1 downTo level).toList()
+            val path = listOf(level) // Do not market-buy already crossed intermediate levels
             for (cell in path) {
                 val money = sizes[cell] ?: BigDecimal.ZERO
                 if (money >= BigDecimal("6") && (openedCount[cell] ?: 0) < allowedRounds
