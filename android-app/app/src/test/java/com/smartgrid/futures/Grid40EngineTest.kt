@@ -29,4 +29,27 @@ class Grid40EngineTest {
     val e=engine(pct="100");assertTrue(e.gridPrice(-20).signum()>0);assertTrue(tick(e,-1).isEmpty())
     tick(e,0);assertEquals(listOf("OPEN:1"),tick(e,1))
  }
+ @Test fun m5Only(){
+    assertEquals(1,Grid40M5Signal.direction(BigDecimal("100"),BigDecimal("101")))
+    assertEquals(-1,Grid40M5Signal.direction(BigDecimal("101"),BigDecimal("100")))
+    assertEquals(0,Grid40M5Signal.direction(BigDecimal("100"),BigDecimal("100.00")))
+ }
+ @Test fun checkpointRestoresPositionsAndNoDuplicate(){
+    val e=engine()
+    tick(e,1);tick(e,2);tick(e,3)
+    val cfg=Grid40Config(e.stepPct,e.sizes,BigDecimal("15"),BigDecimal("0"),1,false,"demo","test")
+    val saved=Grid40Checkpoint.decode(Grid40Checkpoint(e,cfg,12345L,7).encode())
+    saved.verifyConfig(cfg)
+    assertEquals(12345L,saved.sessionStart);assertEquals(7,saved.trackIndex)
+    assertEquals(e.phase,saved.engine.phase);assertEquals(e.expected("LONG"),saved.engine.expected("LONG"))
+    assertEquals(e.openedCount,saved.engine.openedCount)
+    assertTrue(tick(saved.engine,3).isEmpty())
+    assertEquals(listOf("CLOSE:3","OPEN:5"),tick(saved.engine,5))
+ }
+ @Test fun checkpointRejectsChangedSettings(){
+    val e=engine();val cfg=Grid40Config(e.stepPct,e.sizes,BigDecimal("15"),BigDecimal("0"),1,false,"demo","test")
+    val saved=Grid40Checkpoint.decode(Grid40Checkpoint(e,cfg,123L).encode())
+    try{saved.verifyConfig(cfg.copy(leverage=2));fail("changed settings accepted")}catch(_:IllegalStateException){}
+    try{saved.verifyConfig(cfg.copy(apiFingerprint="different"));fail("changed API accepted")}catch(_:IllegalStateException){}
+ }
 }

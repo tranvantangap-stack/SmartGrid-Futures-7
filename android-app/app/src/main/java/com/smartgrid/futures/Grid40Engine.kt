@@ -5,12 +5,12 @@ import java.math.MathContext
 import java.math.RoundingMode
 
 data class GridLeg(val cell:Int,val side:String,val entryPrice:BigDecimal,val sizeUsdt:BigDecimal,
-                   val quantity:BigDecimal,var state:String="OPEN",var best:Int=0)
+                   val quantity:BigDecimal,var state:String="OPEN",var best:Int=0):java.io.Serializable
 data class GridSignal(val action:String,val cell:Int,val side:String,val size:BigDecimal)
 
 /** All prices are positive. Cells +/-21 and +/-22 are exit-only levels. */
 class Grid40Engine(val anchor:BigDecimal,val stepPct:BigDecimal,val sizes:Map<Int,BigDecimal>,
-                   val allowedRounds:Int=2,val everyCell:Boolean=false) {
+                   val allowedRounds:Int=2,val everyCell:Boolean=false):java.io.Serializable {
     private val mc=MathContext.DECIMAL128
     private val ratio=BigDecimal.ONE+stepPct.movePointLeft(2)
     init { require(anchor.signum()>0 && stepPct>=BigDecimal("0.01") && stepPct<=BigDecimal("100"))
@@ -94,4 +94,8 @@ class Grid40Engine(val anchor:BigDecimal,val stepPct:BigDecimal,val sizes:Map<In
     }
     fun pnl(price:BigDecimal)=realized+unrealized(price)-fees
     fun expected(side:String)=legs.filter{it.side==side&&it.state=="OPEN"}.fold(BigDecimal.ZERO){a,l->a+l.quantity}
+}
+
+object Grid40M5Signal {
+    fun direction(open:BigDecimal,close:BigDecimal):Int=close.compareTo(open)
 }

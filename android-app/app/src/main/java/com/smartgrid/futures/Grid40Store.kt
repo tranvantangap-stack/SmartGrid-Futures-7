@@ -1,0 +1,60 @@
+package com.smartgrid.futures
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.ObjectInputStream
+import java.io.ObjectOutputStream
+import java.io.Serializable
+import java.util.Base64
+import java.math.BigDecimal
+import java.security.MessageDigest
+
+// The checkpoint is app-private and authenticated by EncryptedSharedPreferences.
+// No serialized data is imported from a network, file picker or external app.
+data class Grid40Config(
+    val step:BigDecimal,val sizes:Map<Int,BigDecimal>,val loss:BigDecimal,val profit:BigDecimal,
+    val leverage:Int,val everyCell:Boolean,val mode:String,val apiFingerprint:String
+):Serializable {
+    companion object{
+        fun fingerprint(key:String,secret:String):String=Base64.getEncoder().encodeToString(
+            MessageDigest.getInstance("SHA-256").digest((key+"\u0000"+secret).toByteArray(Charsets.UTF_8)))
+    }
+}
+data class Grid40Checkpoint(val engine:Grid40Engine,val config:Grid40Config,val sessionStart:Long,val trackIndex:Int=0):Serializable {
+    fun verifyConfig(expected:Grid40Config){
+        check(config==expected && engine.stepPct==expected.step && engine.sizes==expected.sizes &&
+            engine.everyCell==expected.everyCell && engine.allowedRounds==2){"Cấu hình đã thay đổi so với phiên lưu. Không tự mở lệnh."}
+    }
+    fun encode():String {
+        val bytes=ByteArrayOutputStream()
+        ObjectOutputStream(bytes).use{it.writeObject(this)}
+        return Base64.getEncoder().encodeToString(bytes.toByteArray())
+    }
+    companion object {
+        fun decode(encoded:String):Grid40Checkpoint=
+            ObjectInputStream(ByteArrayInputStream(Base64.getDecoder().decode(encoded))).use{
+                it.readObject() as Grid40Checkpoint
+            }
+    }
+}
+object Grid40Store {
+    const val ACTIVE="g40active22"
+    const val CHECKPOINT="g40checkpoint22"
+    const val PENDING="g40pending22"
+    const val PAUSED="g40paused22"
+    const val CLOSING="g40closing22"
+    const val AUTORESTART="g40autorestart22"
+    fun prefs(context:Context):SharedPreferences {
+        val m=MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+        return EncryptedSharedPreferences.create(context,"smartgrid_secure",m,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+    }
+    fun clear(p:SharedPreferences) {
+        check(p.edit().remove(ACTIVE).remove(CHECKPOINT).remove(PAUSED).remove(CLOSING).commit()){"Không lưu được trạng thái dừng"}
+    }
+}
