@@ -23,11 +23,13 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build debug APK
-        run: gradle :app:assembleDebug
+        run: gradle :app:testDebugUnitTest :app:assembleDebug
+      - name: Name APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/SUPPER-MAN-v4.0-Dual-Demo.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SmartGrid-Futures-Demo-APK
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          name: SUPPER-MAN-v4.0-Dual-Demo
+          path: android-app/app/build/outputs/apk/debug/SUPPER-MAN-v4.0-Dual-Demo.apk
           if-no-files-found: error
           retention-days: 14
