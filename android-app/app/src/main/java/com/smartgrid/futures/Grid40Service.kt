@@ -93,15 +93,25 @@ class Grid40Service:Service(){
     stopRequested=false
     startForeground(ID,notification(if(recovering)"Đang khôi phục phiên lưới" else "Đang khởi động"))
     statusPrefs().edit().putBoolean("running",true).apply()
+    if(action in starts&&!recovering&&Grid40Store.locked(p)){
+        showStatus("CÒN PHIÊN CHƯA XÁC NHẬN • Kiểm tra vị thế và đóng an toàn trước khi bắt đầu")
+        stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY
+    }
     if(action in starts&&!recovering){
-        check(p.edit().putString(Grid40Store.ACTIVE,action).remove(Grid40Store.CHECKPOINT)
+        val confirmed=intent?.getStringExtra("confirmedPair")
+        if(confirmed!=null&&confirmed!=Grid40Store.tradeSymbol(p)){
+            showStatus("Cặp đã thay đổi sau xác nhận • Bấm bật bot lại");stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY
+        }
+        check(p.edit().putString(Grid40Store.SESSION_PAIR,Grid40Store.tradeSymbol(p)).putString(Grid40Store.ACTIVE,action).remove(Grid40Store.CHECKPOINT)
             .putBoolean(Grid40Store.PAUSED,false).putBoolean(Grid40Store.CLOSING,false).commit()){"Không lưu được phiên"}
     }
     job=worker.launch{
         try{
             holdWake()
             if(action==CHECK||action==EMERGENCY){
-                val api=GridDemoApi(p.getString("key","")?:"",p.getString("secret","")?:"")
+                val symbol=Grid40Store.tradeSymbol(p)
+                if(action==EMERGENCY)check(intent?.getStringExtra("confirmedPair")==symbol){"Cặp đã thay đổi; xác nhận đóng lại"}
+                val api=GridDemoApi(p.getString("key","")?:"",p.getString("secret","")?:"",symbol)
                 if(action==CHECK){
                     val steps=mutableListOf<String>()
                     api.checkConnection { step ->
@@ -113,10 +123,9 @@ class Grid40Service:Service(){
                     showStatus("API DEMO KẾT NỐI THÀNH CÔNG • Hedge Mode đã bật")
                 }else{
                     api.checkConnection()
-                    Grid40Store.clear(p)
-                    check(p.edit().putBoolean(Grid40Store.PENDING,true).putBoolean("g40unresolved",true).commit()){"Không lưu được yêu cầu đóng"}
-                    api.closeAll();api.cancelOurBackups();p.edit().putBoolean("g40unresolved",false).putBoolean(Grid40Store.PENDING,false).commit()
-                    showStatus("ĐÃ ĐÓNG toàn bộ BTCUSDT Demo; kiểm tra lệnh chờ trên Binance.")
+                    check(p.edit().putString(Grid40Store.SESSION_PAIR,symbol).putBoolean(Grid40Store.PENDING,true).putBoolean("g40unresolved",true).commit()){"Không lưu được yêu cầu đóng"}
+                    api.closeAll();api.cancelOurBackups();check(p.edit().putBoolean("g40unresolved",false).putBoolean(Grid40Store.PENDING,false).commit()){"Không lưu được kết quả đóng"};Grid40Store.clear(p)
+                    showStatus("ĐÃ ĐÓNG toàn bộ $symbol Demo; kiểm tra lệnh chờ trên Binance.")
                 }
             }else{
                 runGrid(recovering)
@@ -166,10 +175,12 @@ class Grid40Service:Service(){
     require(activation.signum()>=0&&giveback.signum()>0&&(activation.signum()==0||activation>giveback)){"Mức kích hoạt bảo vệ tổng phải lớn hơn mức giảm cho phép"}
     val key=p.getString("key","")?:"";val secret=p.getString("secret","")?:""
     require(key.isNotBlank()&&secret.isNotBlank()){"Chưa lưu API Demo"}
-    val api=GridDemoApi(key,secret)
-    val market=GridDemoApi("","")
-    val config=Grid40Config(step,sizes,loss,profit,lev,p.getBoolean("g40every",false),START_DEMO,
+    val symbol=Grid40Store.tradeSymbol(p)
+    val api=GridDemoApi(key,secret,symbol)
+    val market=GridDemoApi("","",symbol)
+    val config=Grid40Config(step,sizes,loss,profit,lev,p.getBoolean("g40every",false),DemoPairs.configMode(START_DEMO,symbol),
        Grid40Config.fingerprint(key,secret),trail,activation,giveback)
+    statusPrefs().edit().putString("tradePair",symbol).apply()
     val checkpoint=if(recovering)p.getString(Grid40Store.CHECKPOINT,null)?.let{Grid40Checkpoint.decode(it)} else null
     checkpoint?.verifyConfig(config)
     check(!p.getBoolean(Grid40Store.PENDING,false)){"Có lệnh Demo chưa xác nhận. Không tự gửi lại; kiểm tra Binance."}
@@ -180,13 +191,13 @@ class Grid40Service:Service(){
     var trend=0
     if(checkpoint==null){
         while(trend==0&&!stopRequested&&!closeRequested){
-            showStatus("ĐANG QUÉT NẾN M5 • Binance Demo")
+            showStatus("ĐANG QUÉT NẾN M5 • $symbol Demo")
             trend=retryRead("Quét nến M5"){scanTrend(market)}
             if(trend==0){showStatus("M5 chưa có hướng • quét lại sau 15 giây");delay(15000)}
         }
     }
     if(stopRequested||(closeRequested&&checkpoint==null)){showStatus("ĐÃ DỪNG • Không mở lệnh");return}
-    val anchor=checkpoint?.engine?.anchor ?: retryRead("Lấy giá BTCUSDT"){market.price()}
+    val anchor=checkpoint?.engine?.anchor ?: retryRead("Lấy giá $symbol"){market.price()}
     val engine=checkpoint?.engine ?: Grid40Engine(anchor,step,sizes,2,config.everyCell,trail).apply{directionAtStart(trend)}
     val sessionStart=checkpoint?.sessionStart ?: System.currentTimeMillis()
     var peak=checkpoint?.peak
@@ -195,7 +206,7 @@ class Grid40Service:Service(){
     var nextPnlCheck=0L
     var lastEvent=if(checkpoint!=null)"Đã khôi phục phiên" else "Chờ giá đến ô đầu tiên"
     if(checkpoint==null){
-        alert("TÍN HIỆU M5 • "+if(trend>0)"LONG" else "SHORT","BTCUSDT Demo • Chờ giá đến ô "+if(trend>0)"+1" else "-1")
+        alert("TÍN HIỆU M5 • "+if(trend>0)"LONG" else "SHORT","$symbol Demo • Chờ giá đến ô "+if(trend>0)"+1" else "-1")
         statusPrefs().edit().remove("pnl").remove("peak").remove("floor").putString("history","").apply()
     }
     fun persist(pending:Boolean=false){
@@ -235,8 +246,8 @@ class Grid40Service:Service(){
         if(!opening)cancelFlatBackup(sig.side)
         persist()
         nextPnlCheck=0L
-        lastEvent=(if(opening)"MỞ " else "ĐÓNG ")+sig.side+" "+cellName(sig.cell)+" @ "+fmt(fill.price)
-        if(opening)alert("VÀO LỆNH "+sig.side+" "+cellName(sig.cell),"Binance DEMO • BTCUSDT @ "+fmt(fill.price)+" • SL sàn "+fmt(stops[sig.side]!!.trigger))
+        lastEvent=(if(opening)"MỞ " else "ĐÓNG ")+sig.side+" "+cellName(sig.cell)+" @ "+DemoPairs.price(fill.price)
+        if(opening)alert("VÀO LỆNH "+sig.side+" "+cellName(sig.cell),"Binance DEMO • $symbol @ "+DemoPairs.price(fill.price)+" • SL sàn "+DemoPairs.price(stops[sig.side]!!.trigger))
         val old=statusPrefs().getString("history","")?:""
         statusPrefs().edit().putString("history",(lastEvent+"\n"+old).take(3000)).apply()
     }
@@ -252,7 +263,7 @@ class Grid40Service:Service(){
             for(leg in engine.legs.filter{it.side==side&&it.state=="OPEN"})
                 engine.commit(GridSignal("CLOSE",leg.cell,side,leg.sizeUsdt),fill.price,leg.quantity)
             stops.remove(side)
-            lastEvent="SL BINANCE ĐÃ KHỚP "+side+" @ "+fmt(fill.price)
+            lastEvent="SL BINANCE ĐÃ KHỚP "+side+" @ "+DemoPairs.price(fill.price)
             val old=statusPrefs().getString("history","")?:""
             statusPrefs().edit().putString("history",(lastEvent+"\n"+old).take(3000)).apply()
             nextPnlCheck=0L;persist()
@@ -270,8 +281,8 @@ class Grid40Service:Service(){
     persist()
     while(currentCoroutineContext().isActive){
         if(stopRequested){showStatus("ĐÃ DỪNG • SL dự phòng trên sàn vẫn còn với vị thế mở");break}
-        price=retryRead("Lấy giá BTCUSDT"){market.price()}
-        statusPrefs().edit().putString("price",fmt(price)).putLong("quoteTime",System.currentTimeMillis()).apply()
+        price=retryRead("Lấy giá $symbol"){market.price()}
+        statusPrefs().edit().putString("price",DemoPairs.price(price)).putLong("quoteTime",System.currentTimeMillis()).apply()
         retryRead("Đối chiếu vị thế và lệnh SL"){reconcileServer()}
         if(System.currentTimeMillis()>=nextPnlCheck||closeRequested){
             net=retryRead("P/L từ Binance"){api.netPnl(sessionStart)}
@@ -298,16 +309,16 @@ class Grid40Service:Service(){
         }
         engine.observed(price)
         persist()
-        val localStops=engine.legs.filter{it.state=="OPEN"}.joinToString(" | "){it.side+" "+cellName(it.cell)+": "+fmt(engine.trailingPrice(it))}
-        val serverStops=stops.entries.joinToString(" | "){it.key+": "+fmt(it.value.trigger)}
-        statusPrefs().edit().putString("anchor",fmt(anchor)).putString("cell",cellName(engine.level(price)))
+        val localStops=engine.legs.filter{it.state=="OPEN"}.joinToString(" | "){it.side+" "+cellName(it.cell)+": "+DemoPairs.price(engine.trailingPrice(it))}
+        val serverStops=stops.entries.joinToString(" | "){it.key+": "+DemoPairs.price(it.value.trigger)}
+        statusPrefs().edit().putString("anchor",DemoPairs.price(anchor)).putString("cell",cellName(engine.level(price)))
             .putString("pnl",current?.let{fmt(it)}?:"—").putString("peak",peak?.let{fmt(it)}?:"—")
             .putString("floor",if(activation.signum()>0&&peak!=null&&peak!!>=activation)fmt(peak!!-giveback) else "Chưa kích hoạt")
             .putString("serverStop",serverStops.ifBlank{"Không có vị thế"}).putString("localStops",localStops.ifBlank{"—"})
             .putString("legs","LONG "+engine.legs.count{it.side=="LONG"&&it.state=="OPEN"}+" | SHORT "+engine.legs.count{it.side=="SHORT"&&it.state=="OPEN"})
-            .putString("gridPrices",(-15..15).joinToString("|"){fmt(engine.gridPrice(it))}).apply()
+            .putString("gridPrices",(-15..15).joinToString("|"){DemoPairs.price(engine.gridPrice(it))}).apply()
         val state=if(paused)"TẠM DỪNG MỞ LỆNH" else if(engine.exhausted)"HẾT 2 LƯỢT MỖI CHIỀU" else "ĐANG HOẠT ĐỘNG"
-        showStatus("$state • DEMO • lượt ${engine.phase}/4 • ô ${cellName(engine.level(price))}\n$lastEvent")
+        showStatus("$state • $symbol DEMO • lượt ${engine.phase}/4 • ô ${cellName(engine.level(price))}\n$lastEvent")
         if(engine.exhausted&&engine.legs.none{it.state=="OPEN"}){showStatus("HOÀN THÀNH 2 LƯỢT MỖI CHIỀU");break}
         delay(3000)
     }
@@ -324,11 +335,11 @@ class Grid40Service:Service(){
  override fun onTimeout(startId:Int,fgsType:Int){showStatus("Android giới hạn thời gian chạy nền • Mở ứng dụng để khôi phục");alert("BOT cần khôi phục","Android đã giới hạn dịch vụ. Mở ứng dụng để tiếp tục.");stopSelf()}
 }
 
-internal class GridDemoApi(private val key:String,secret:String){
+internal class GridDemoApi(private val key:String,secret:String,private val symbol:String=DemoPairs.BTC){
+ init { DemoPairs.requireSymbol(symbol) }
  private val base="https://demo-fapi.binance.com"
  private val http=OkHttpClient.Builder().retryOnConnectionFailure(false).callTimeout(12,TimeUnit.SECONDS).build()
  private val secretBytes=secret.toByteArray()
- private val symbol="BTCUSDT"
  private var offset=0L
  private var lastSync=0L
  private var qstep=BigDecimal("0.001")
@@ -342,7 +353,23 @@ internal class GridDemoApi(private val key:String,secret:String){
         return body
     }
  }
- fun price()=BigDecimal(JSONObject(request("/fapi/v1/ticker/price?symbol=$symbol")).getString("price"))
+ fun price():BigDecimal {
+    val t=JSONObject(request("/fapi/v1/ticker/price?symbol=$symbol"))
+    check(t.getString("symbol")==symbol){"Giá trả về không đúng cặp $symbol"}
+    return BigDecimal(t.getString("price")).also{require(it.signum()>0)}
+ }
+ fun movers24h():List<DemoMover>{
+    val symbols=JSONObject(request("/fapi/v1/exchangeInfo")).getJSONArray("symbols")
+    val eligible=(0 until symbols.length()).map{symbols.getJSONObject(it)}.filter{
+        it.optString("status")=="TRADING"&&it.optString("contractType")=="PERPETUAL"&&it.optString("quoteAsset")=="USDT"&&it.optString("marginAsset")=="USDT"
+    }.map{it.getString("symbol")}.filter{DemoPairs.valid(it)}.toSet()
+    val tickers=JSONArray(request("/fapi/v1/ticker/24hr"))
+    val rows=(0 until tickers.length()).mapNotNull{i->
+        val t=tickers.getJSONObject(i);val pair=t.optString("symbol")
+        if(pair !in eligible)null else runCatching{DemoMover(pair,BigDecimal(t.getString("priceChangePercent")),BigDecimal(t.getString("lastPrice")),BigDecimal(t.getString("quoteVolume")))}.getOrNull()
+    }
+    return DemoPairs.rank(rows)
+ }
  fun klines(interval:String)=JSONArray(request("/fapi/v1/klines?symbol=$symbol&interval=$interval&limit=8"))
  fun syncTime(){val t0=System.currentTimeMillis();val server=JSONObject(request("/fapi/v1/time")).getLong("serverTime");val t1=System.currentTimeMillis();offset=server-(t0+(t1-t0)/2);lastSync=t1}
  private fun signed(method:String,path:String,params:List<Pair<String,String>> = emptyList()):String {
@@ -379,8 +406,8 @@ internal class GridDemoApi(private val key:String,secret:String){
  }
  fun prepare(lev:Int,recovering:Boolean=false){
     val all=JSONObject(request("/fapi/v1/exchangeInfo")).getJSONArray("symbols")
-    val item=(0 until all.length()).map{all.getJSONObject(it)}.firstOrNull{it.optString("symbol")==symbol}?:error("Không có BTCUSDT")
-    check(item.optString("status")=="TRADING"){"BTCUSDT không được giao dịch"}
+    val item=(0 until all.length()).map{all.getJSONObject(it)}.firstOrNull{it.optString("symbol")==symbol}?:error("Không có $symbol")
+    check(item.optString("status")=="TRADING"&&item.optString("contractType")=="PERPETUAL"&&item.optString("quoteAsset")=="USDT"&&item.optString("marginAsset")=="USDT"){"$symbol không phải hợp đồng Futures USDT vĩnh cửu đang giao dịch"}
     val filters=item.getJSONArray("filters")
     for(i in 0 until filters.length()){
         val f=filters.getJSONObject(i)
@@ -393,9 +420,9 @@ internal class GridDemoApi(private val key:String,secret:String){
     }
     require(JSONObject(signed("GET","/fapi/v1/positionSide/dual")).optBoolean("dualSidePosition")){"Cần bật Hedge Mode trong Demo"}
     check(tickSize.signum()>0&&qstep.signum()>0){"Không xác định được bước giá hoặc khối lượng Binance"}
-    check(openOrders().length()==0){"BTCUSDT Demo còn lệnh chờ; kiểm tra trước khi tiếp tục"}
+    check(openOrders().length()==0){"$symbol Demo còn lệnh chờ; kiểm tra trước khi tiếp tục"}
     if(!recovering){
-        check(positions().length()==0&&openAlgoOrders().length()==0){"BTCUSDT Demo phải không có vị thế hoặc lệnh điều kiện trước khi chạy"}
+        check(positions().length()==0&&openAlgoOrders().length()==0){"$symbol Demo phải không có vị thế hoặc lệnh điều kiện trước khi chạy"}
         signed("POST","/fapi/v1/leverage",listOf("symbol" to symbol,"leverage" to lev.toString()))
     }
  }
@@ -404,12 +431,17 @@ internal class GridDemoApi(private val key:String,secret:String){
     val output=JSONArray()
     for(i in 0 until all.length()){
         val obj=all.getJSONObject(i)
+        check(obj.getString("symbol")==symbol){"Binance trả về vị thế khác cặp $symbol"}
         if(BigDecimal(obj.optString("positionAmt","0")).signum()!=0)output.put(obj)
     }
     return output
  }
- fun openOrders()=JSONArray(signed("GET","/fapi/v1/openOrders",listOf("symbol" to symbol)))
- fun openAlgoOrders()=JSONArray(signed("GET","/fapi/v1/openAlgoOrders",listOf("symbol" to symbol)))
+ private fun checkPairRows(rows:JSONArray):JSONArray {
+    for(i in 0 until rows.length())check(rows.getJSONObject(i).getString("symbol")==symbol){"Binance trả về dữ liệu khác cặp $symbol"}
+    return rows
+ }
+ fun openOrders()=checkPairRows(JSONArray(signed("GET","/fapi/v1/openOrders",listOf("symbol" to symbol))))
+ fun openAlgoOrders()=checkPairRows(JSONArray(signed("GET","/fapi/v1/openAlgoOrders",listOf("symbol" to symbol))))
  fun quantities():Map<String,BigDecimal>{
     val out=mutableMapOf("LONG" to BigDecimal.ZERO,"SHORT" to BigDecimal.ZERO)
     val a=positions()
@@ -423,7 +455,7 @@ internal class GridDemoApi(private val key:String,secret:String){
     val orderId=a.optString("actualOrderId","")
     require(orderId.toLongOrNull()?.let{it>0}==true){"SL chưa có mã lệnh khớp; kiểm tra Binance"}
     val o=JSONObject(signed("GET","/fapi/v1/order",listOf("symbol" to symbol,"orderId" to orderId)))
-    check(o.optString("status")=="FILLED"&&o.optString("positionSide")==side&&o.optString("side")== (if(side=="LONG")"SELL" else "BUY")){"Chưa xác nhận toàn bộ SL"}
+    check(o.optString("symbol")==symbol&&o.optString("status")=="FILLED"&&o.optString("positionSide")==side&&o.optString("side")== (if(side=="LONG")"SELL" else "BUY")){"Chưa xác nhận toàn bộ SL"}
     val f=fill(o)
     check(f.qty.compareTo(expected)==0){"Khối lượng SL không khớp phiên; dừng an toàn"}
     return f
@@ -441,7 +473,7 @@ internal class GridDemoApi(private val key:String,secret:String){
             val a=openAlgoOrders()
             (0 until a.length()).map{a.getJSONObject(it)}.firstOrNull{it.optString("clientAlgoId")==id}?:throw e
         }
-    check(result.optString("clientAlgoId")==id&&result.optString("algoStatus")=="NEW"){"SL dự phòng chưa được Binance xác nhận"}
+    check(result.optString("symbol")==symbol&&result.optString("positionSide")==side&&result.optString("clientAlgoId")==id&&result.optString("algoStatus")=="NEW"){"SL dự phòng chưa được Binance xác nhận"}
     return BackupStop(id,trigger)
  }
  fun cancelBackup(id:String){
@@ -482,9 +514,9 @@ internal class GridDemoApi(private val key:String,secret:String){
     return total
  }
  fun quantityFor(money:BigDecimal,price:BigDecimal):BigDecimal {
-    require(money>=minNot){"${money} USDT dưới mức lệnh tối thiểu BTCUSDT: ${minNot}"}
+    require(money>=minNot){"${money} USDT dưới mức lệnh tối thiểu $symbol: ${minNot}"}
     val qty=money.divide(price,16,RoundingMode.DOWN).divide(qstep,0,RoundingMode.DOWN).multiply(qstep)
-    require(qty>=minQty && qty*price>=minNot){"Khối lượng BTCUSDT thấp hơn mức tối thiểu sau làm tròn. Tăng USDT ô này; bot không tự tăng."}
+    require(qty>=minQty && qty*price>=minNot){"Khối lượng $symbol thấp hơn mức tối thiểu sau làm tròn. Tăng USDT ô này; bot không tự tăng."}
     return qty
  }
  private fun order(side:String,positionSide:String,q:BigDecimal):JSONObject{
@@ -498,6 +530,7 @@ internal class GridDemoApi(private val key:String,secret:String){
         try{JSONObject(signed("GET","/fapi/v1/order",listOf("symbol" to symbol,"origClientOrderId" to id)))}
         catch(_:Exception){error("Không xác nhận được lệnh $id: kiểm tra Binance Demo; không gửi lại. "+e.message)}
     }
+    check(result.optString("symbol")==symbol&&result.optString("positionSide")==positionSide&&result.optString("side")==side&&result.optString("clientOrderId")==id){"Lệnh phản hồi không đúng cặp/ID/chiều; kiểm tra Binance"}
     check(result.optString("status")=="FILLED"){"Lệnh $id chưa khớp hoàn toàn; kiểm tra Binance Demo"}
     val executed=BigDecimal(result.optString("executedQty","0"))
     check(executed.compareTo(q)==0){"Lệnh $id khớp khác khối lượng yêu cầu"}
@@ -530,6 +563,7 @@ internal class GridDemoApi(private val key:String,secret:String){
     var n=pnl()
     for(i in 0 until a.length()){
         val item=a.getJSONObject(i)
+        check(item.optString("symbol")==symbol){"P/L trả về không đúng cặp $symbol"}
         if(item.optString("incomeType") in listOf("REALIZED_PNL","COMMISSION","FUNDING_FEE"))
             n+=BigDecimal(item.getString("income"))
     }
@@ -540,15 +574,15 @@ internal class GridDemoApi(private val key:String,secret:String){
     progress("✓ API và Secret có định dạng nhập hợp lệ")
     syncTime();progress("✓ Máy chủ Demo • đồng bộ thời gian")
     val hedge=JSONObject(signed("GET","/fapi/v1/positionSide/dual")).getBoolean("dualSidePosition")
-    progress("✓ Binance đã chấp nhận API Key và chữ ký HMAC")
-    val pos=positions();progress("✓ Đọc vị thế BTCUSDT: ${pos.length()} vị thế")
+    progress("✓ Binance đã chấp nhận API Key và chữ ký HMAC • $symbol")
+    val pos=positions();progress("✓ Đọc vị thế $symbol: ${pos.length()} vị thế")
     val orders=openOrders();progress("✓ Đọc lệnh thường: ${orders.length()}")
     val conditional=openAlgoOrders();progress("✓ Đọc lệnh điều kiện: ${conditional.length()}")
     check(hedge){"API đã xác thực nhưng Hedge Mode đang tắt. Hãy bật chế độ hai chiều trên Binance Demo."}
     progress("✓ Hedge Mode đang bật")
  }
  fun closeAll(){
-    // This function closes all BTCUSDT positions in this account, including manually opened ones.
+    // This function closes all selected-symbol positions in this account, including manually opened ones.
     val a=positions()
     for(i in 0 until a.length()){
         val p=a.getJSONObject(i);val q=BigDecimal(p.getString("positionAmt"))
@@ -556,6 +590,6 @@ internal class GridDemoApi(private val key:String,secret:String){
             order(if(q.signum()>0)"SELL" else "BUY",p.getString("positionSide"),q.abs())
         }
     }
-    check(positions().length()==0){"Còn vị thế BTCUSDT sau đóng; kiểm tra Binance"}
+    check(positions().length()==0){"Còn vị thế $symbol sau đóng; kiểm tra Binance"}
  }
 }

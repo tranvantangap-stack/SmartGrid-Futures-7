@@ -50,6 +50,10 @@ object Grid40Store {
     const val PAUSED="g40paused30"
     const val CLOSING="g40closing30"
     const val AUTORESTART="g40autorestart30"
+    const val SELECTED_PAIR="smSelectedPair"
+    const val SESSION_PAIR="smSessionPair"
+    fun locked(p:SharedPreferences)=!p.getString(ACTIVE,"").isNullOrBlank()||p.getBoolean(PENDING,false)||p.getBoolean("g40unresolved",false)
+    fun tradeSymbol(p:SharedPreferences)=DemoPairs.selectedForSession(p.getString(SELECTED_PAIR,DemoPairs.BTC)?:DemoPairs.BTC,p.getString(SESSION_PAIR,null),locked(p))
     fun prefs(context:Context):SharedPreferences {
         val m=MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         return EncryptedSharedPreferences.create(context,"smartgrid_secure",m,
@@ -57,6 +61,8 @@ object Grid40Store {
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
     }
     fun clear(p:SharedPreferences) {
-        check(p.edit().remove(ACTIVE).remove(CHECKPOINT).remove(PAUSED).remove(CLOSING).commit()){"Không lưu được trạng thái dừng"}
+        val ed=p.edit().remove(ACTIVE).remove(CHECKPOINT).remove(PAUSED).remove(CLOSING)
+        if(!p.getBoolean(PENDING,false)&&!p.getBoolean("g40unresolved",false))ed.remove(SESSION_PAIR)
+        check(ed.commit()){"Không lưu được trạng thái dừng"}
     }
 }

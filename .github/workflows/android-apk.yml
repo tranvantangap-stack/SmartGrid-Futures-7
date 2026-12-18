@@ -25,11 +25,11 @@ jobs:
       - name: Build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug
       - name: Name APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/SUPPER-MAN-v3.0-Demo.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/SUPPER-MAN-v3.2-Scanner-Demo.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SUPPER-MAN-v3.0-Demo
-          path: android-app/app/build/outputs/apk/debug/SUPPER-MAN-v3.0-Demo.apk
+          name: SUPPER-MAN-v3.2-Scanner-Demo
+          path: android-app/app/build/outputs/apk/debug/SUPPER-MAN-v3.2-Scanner-Demo.apk
           if-no-files-found: error
           retention-days: 14

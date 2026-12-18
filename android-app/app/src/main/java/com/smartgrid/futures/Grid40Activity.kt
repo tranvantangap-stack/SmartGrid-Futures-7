@@ -32,6 +32,19 @@ class Grid40Activity:Activity(){
     private val red=0xffe65364.toInt()
     private lateinit var prefs:android.content.SharedPreferences
     private lateinit var status:TextView
+    private lateinit var pairHeader:TextView
+    private lateinit var quoteHeader:TextView
+    private lateinit var pairIndicator:TextView
+    private lateinit var scannerInfo:TextView
+    private lateinit var moversList:LinearLayout
+    private lateinit var scanButton:Button
+    private lateinit var emergencyButton:Button
+    private val pairButtons=mutableListOf<Button>()
+    @Volatile private var selectedPair=DemoPairs.BTC
+    private var scanner:java.util.concurrent.ExecutorService?=null
+    private var scanning=false
+    private var scanGeneration=0
+    private var movers=emptyList<DemoMover>()
     private lateinit var quote:TextView
     private lateinit var delta:TextView
     private lateinit var quoteTime:TextView
@@ -108,15 +121,25 @@ class Grid40Activity:Activity(){
         super.onCreate(savedInstanceState)
         window.statusBarColor=bg;window.navigationBarColor=bg
         prefs=Grid40Store.prefs(this)
+        selectedPair=Grid40Store.tradeSymbol(prefs)
         val s=getSharedPreferences("grid40_status",MODE_PRIVATE)
         if(s.getBoolean("running",false)&&!Grid40Service.alive)s.edit().putBoolean("running",false).putString("status",if(hasSession())"Phiên lưu đang chờ khôi phục" else "BOT ĐÃ DỪNG").apply()
         val root=col().apply{setPadding(dp(13),dp(10),dp(13),dp(24));setBackgroundColor(bg)}
         add(root,label("SUPPER MAN",32f,gold,true))
-        add(root,label("BTCUSDT  /  BINANCE FUTURES DEMO  •  V3.1",12f,muted,true),0,4)
-        val market=section(root,"GIÁ BTCUSDT • DEMO")
+        pairHeader=label("$selectedPair  /  BINANCE FUTURES DEMO  •  V3.2",12f,muted,true);add(root,pairHeader,0,4)
+        val market=section(root,"")
+        quoteHeader=label("GIÁ $selectedPair • DEMO",15f,textColor,true);add(market,quoteHeader,0,8)
         quote=label("—",33f,textColor,true);add(market,quote)
         delta=label("Chờ báo giá trực tiếp",14f,muted);add(market,delta,3)
         quoteTime=label("Chưa có dữ liệu",12f,muted);add(market,quoteTime,3)
+        val scanCard=section(root,"QUÉT THỊ TRƯỜNG • 24 GIỜ")
+        pairIndicator=label("Đang chọn: $selectedPair",16f,gold,true);add(scanCard,pairIndicator)
+        add(scanCard,label("Top 4 tăng + top 4 giảm theo % • Futures USDT vĩnh cửu đang giao dịch • Không tự đổi cặp",12f,muted),4)
+        scanButton=button("↻ QUÉT 8 CẶP",0xff304e74.toInt()){scanMarket()}
+        val btc=button("CHỌN BTCUSDT"){choosePair(DemoPairs.BTC)};pairButtons.add(btc)
+        two(scanCard,scanButton,btc)
+        scannerInfo=label("Chưa quét",12f,muted);add(scanCard,scannerInfo,8)
+        moversList=col();add(scanCard,moversList,4)
         val pCard=section(root,"TỔNG LỜI / LỖ")
         pnl=label("— USDT",28f,textColor,true);add(pCard,pnl)
         metrics=label("Lượt: —  |  Ô: —\nLONG —  |  SHORT —",14f,textColor);add(pCard,metrics,4)
@@ -160,7 +183,7 @@ class Grid40Activity:Activity(){
         authResult=label("Chưa kiểm tra API",13f,muted);add(aps,authResult,10)
         add(aps,label("Dùng bộ API Key + Secret HMAC tạo tại Binance Demo. Không gửi khóa qua ảnh hoặc tin nhắn.",12f,muted),7)
         add(aps,label("API chỉ gửi đến demo-fapi.binance.com. Không có chế độ tiền thật, không mô phỏng giá.",12f,muted),7)
-        add(aps,button("ĐÓNG KHẨN CẤP BTCUSDT DEMO",0xffa82f43.toInt()){emergency()},8)
+        emergencyButton=button("ĐÓNG KHẨN CẤP $selectedPair DEMO",0xffa82f43.toInt()){emergency()};add(aps,emergencyButton,8)
         val risk=section(root,"CẤU HÌNH LƯỚI & BẢO VỆ")
         step=field(risk,"Bước giá (%) • 0.01 – 100",prefs.getString("g40step","0.2")?:"0.2")
         leverage=field(risk,"Đòn bẩy • 1 – 5",prefs.getString("g40lev","1")?:"1",InputType.TYPE_CLASS_NUMBER)
@@ -208,6 +231,72 @@ class Grid40Activity:Activity(){
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),40)
         handler.post(refresh)
     }
+    private fun canChangePair()=!Grid40Service.alive&&!Grid40Store.locked(prefs)
+    private fun choosePair(pair:String){
+        DemoPairs.requireSymbol(pair)
+        require(canChangePair()){"Dừng bot và xác nhận đã đóng vị thế/lệnh của phiên cũ trước khi đổi cặp"}
+        if(pair==selectedPair)return
+        check(pair==DemoPairs.BTC||movers.any{it.symbol==pair}){"Hãy quét lại thị trường"}
+        AlertDialog.Builder(this).setTitle("Chọn $pair?")
+            .setMessage("Chỉ đổi cặp được chọn, chưa mở lệnh. Bot sẽ dùng cấu hình lưới hiện tại; kiểm tra lại giá trị lệnh và TP/SL trước khi bật.")
+            .setNegativeButton("Hủy",null).setPositiveButton("Chọn"){_,_->
+                try{
+                    require(canChangePair()){"Phiên đã hoạt động hoặc còn vị thế chưa xác nhận"}
+                    check(prefs.edit().putString(Grid40Store.SELECTED_PAIR,pair).remove(Grid40Store.SESSION_PAIR).commit()){"Không lưu được cặp"}
+                    selectedPair=pair;priorQuote=null;lastQuoteAt=0L
+                    quote.text="—";delta.text="Chờ giá $pair";quoteTime.text="Đang cập nhật giá"
+                    val ed=getSharedPreferences("grid40_status",MODE_PRIVATE).edit()
+                    for(k in listOf("pnl","anchor","cell","legs","peak","floor","serverStop","localStops","gridPrices","history","price","quoteTime","authDiag","tradePair"))ed.remove(k)
+                    ed.putString("status","ĐÃ CHỌN $pair • Chưa bật bot").apply()
+                    priceLabels.values.forEach{it.text="—"}
+                    refreshStatus();renderMovers()
+                }catch(e:Exception){showError(e)}
+            }.show()
+    }
+    private fun renderMovers(){
+        moversList.removeAllViews()
+        if(pairButtons.size>1)pairButtons.subList(1,pairButtons.size).clear()
+        for(up in listOf(true,false)){
+            val group=movers.filter{(it.percent.signum()>0)==up}
+            val color=if(up)green else red
+            add(moversList,label(if(up)"↑ TĂNG MẠNH" else "↓ GIẢM MẠNH",13f,color,true),8,2)
+            if(group.isEmpty())add(moversList,label("Không có cặp phù hợp",12f,muted),3)
+            for(m in group){
+                val line=row().apply{background=rounded(fieldColor,8);setPadding(dp(8),dp(6),dp(6),dp(6))}
+                val info=col()
+                add(info,label(m.symbol+"  "+(if(up)"+" else "")+m.percent.setScale(2,RoundingMode.HALF_UP).toPlainString()+"%",15f,color,true))
+                add(info,label("Giá "+DemoPairs.price(m.price)+" • KL "+m.volume.setScale(0,RoundingMode.HALF_UP).toPlainString()+" USDT",11f,muted),3)
+                line.addView(info,LinearLayout.LayoutParams(0,-2,1f))
+                val pick=button(if(m.symbol==selectedPair)"ĐÃ CHỌN" else "CHỌN",if(m.symbol==selectedPair)0xff069466.toInt() else 0xff304e74.toInt()){choosePair(m.symbol)}
+                pairButtons.add(pick);pick.isEnabled=canChangePair()&&m.symbol!=selectedPair
+                line.addView(pick,LinearLayout.LayoutParams(dp(92),-2).apply{marginStart=dp(5)})
+                add(moversList,line,5)
+            }
+        }
+    }
+    private fun scanMarket(){
+        val exec=scanner?:return
+        if(scanning)return
+        scanning=true;scanButton.isEnabled=false;scannerInfo.text="Đang lấy dữ liệu trực tiếp từ Binance Demo…"
+        val ticket=++scanGeneration
+        movers=emptyList();moversList.removeAllViews()
+        if(pairButtons.size>1)pairButtons.subList(1,pairButtons.size).clear()
+        exec.submit{
+            val result=runCatching{GridDemoApi("","").movers24h()}
+            handler.post{
+                if(isDestroyed||ticket!=scanGeneration)return@post
+                scanning=false;scanButton.isEnabled=true
+                result.onSuccess{rows->
+                    movers=rows;renderMovers()
+                    scannerInfo.text="Cập nhật "+java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date())+" • "+rows.size+" cặp"
+                    scannerInfo.setTextColor(muted)
+                }.onFailure{
+                    scannerInfo.text="Không lấy được dữ liệu quét Demo • Bấm quét lại"
+                    scannerInfo.setTextColor(red)
+                }
+            }
+        }
+    }
     private fun hasSession()=!prefs.getString(Grid40Store.ACTIVE,"").isNullOrBlank()
     private fun canEdit()= !Grid40Service.alive&&!hasSession()
     private fun saveApi(){
@@ -236,15 +325,17 @@ class Grid40Activity:Activity(){
         for((cell,f) in inputs)ed.putString("g40cell$cell",f.text.toString())
         check(ed.commit()){"Không lưu được cấu hình"}
     }
-    private fun foreground(a:String){startForegroundService(Intent(this,Grid40Service::class.java).setAction(a))}
+    private fun foreground(a:String,confirmedPair:String?=null){startForegroundService(Intent(this,Grid40Service::class.java).setAction(a).putExtra("confirmedPair",confirmedPair))}
     private fun command(a:String){require(Grid40Service.alive){"Bot chưa chạy"};startService(Intent(this,Grid40Service::class.java).setAction(a))}
     private fun startBot(){
         if(hasSession()){foreground(Grid40Service.RECOVER);return}
         require(!Grid40Service.alive){"Bot đang hoạt động"}
+        require(!Grid40Store.locked(prefs)){"Còn phiên chưa xác nhận đóng. Kiểm tra Binance trước."}
         saveConfig();saveApi()
-        AlertDialog.Builder(this).setTitle("BẬT SUPPER MAN DEMO")
-            .setMessage("Bot sẽ gửi lệnh trực tiếp đến tài khoản Binance Futures Demo. Không mở vị thế BTCUSDT ngoài bot và không dùng API thật.")
-            .setNegativeButton("Hủy",null).setPositiveButton("Bật"){_,_->foreground(Grid40Service.START_DEMO)}.show()
+        val pair=Grid40Store.tradeSymbol(prefs)
+        AlertDialog.Builder(this).setTitle("BẬT SUPPER MAN • $pair")
+            .setMessage("Bot sẽ giao dịch $pair trên Binance Futures Demo. Không mở vị thế cặp này ngoài bot và không dùng API thật.")
+            .setNegativeButton("Hủy",null).setPositiveButton("Bật"){_,_->foreground(Grid40Service.START_DEMO,pair)}.show()
     }
     private fun stopBot(){
         if(!Grid40Service.alive&&!hasSession()){
@@ -260,14 +351,20 @@ class Grid40Activity:Activity(){
     }
     private fun emergency(){
         require(!Grid40Service.alive){"Nếu bot đang chạy, dùng nút Tắt bot"}
-        AlertDialog.Builder(this).setTitle("Đóng khẩn cấp Demo?")
-            .setMessage("Đóng TOÀN BỘ vị thế BTCUSDT Demo bằng API đã lưu, kể cả vị thế tự mở; hủy SL do SUPPER MAN tạo.")
-            .setNegativeButton("Hủy",null).setPositiveButton("Xác nhận"){_,_->foreground(Grid40Service.EMERGENCY)}.show()
+        val pair=Grid40Store.tradeSymbol(prefs)
+        AlertDialog.Builder(this).setTitle("Đóng khẩn cấp $pair Demo?")
+            .setMessage("Đóng TOÀN BỘ vị thế $pair Demo bằng API đã lưu, kể cả vị thế tự mở; hủy SL do SUPPER MAN tạo cho cặp này.")
+            .setNegativeButton("Hủy",null).setPositiveButton("Xác nhận"){_,_->foreground(Grid40Service.EMERGENCY,pair)}.show()
     }
     private fun refreshStatus(){
         if(!::status.isInitialized)return
         val st=getSharedPreferences("grid40_status",MODE_PRIVATE)
         val statusText=st.getString("status","Chưa chạy")?:""
+        pairHeader.text="$selectedPair  /  BINANCE FUTURES DEMO  •  V3.2"
+        quoteHeader.text="GIÁ $selectedPair • DEMO"
+        pairIndicator.text="Đang chọn: $selectedPair"+if(canChangePair())"" else " • Khóa đổi cặp khi còn phiên"
+        emergencyButton.text="ĐÓNG KHẨN CẤP $selectedPair DEMO"
+        for((i,b) in pairButtons.withIndex())b.isEnabled=canChangePair()&&(if(i==0)selectedPair!=DemoPairs.BTC else b.text!="ĐÃ CHỌN")
         status.text=statusText
         val diag=st.getString("authDiag","Chưa kiểm tra API")?:""
         authResult.text=diag
@@ -288,26 +385,30 @@ class Grid40Activity:Activity(){
     }
     override fun onStart(){
         super.onStart()
-        val market=GridDemoApi("","")
+        scanner=Executors.newSingleThreadExecutor();scanMarket()
+        var activeMarket=GridDemoApi("","",selectedPair)
+        var feedPair=selectedPair
         feed=Executors.newSingleThreadScheduledExecutor().also{executor->
             executor.scheduleAtFixedRate({
                 try{
-                    val current=market.price()
+                    val pair=selectedPair
+                    if(pair!=feedPair){feedPair=pair;activeMarket=GridDemoApi("","",pair)}
+                    val current=activeMarket.price()
                     require(current.signum()>0)
                     handler.post{
-                        if(isDestroyed)return@post
+                        if(isDestroyed||pair!=selectedPair)return@post
                         val old=priorQuote;priorQuote=current;lastQuoteAt=System.currentTimeMillis()
-                        quote.text=current.setScale(2,RoundingMode.HALF_UP).toPlainString()+" USDT"
+                        quote.text=DemoPairs.price(current)+" USDT"
                         if(old!=null&&old.signum()>0){
                             val change=current-old
                             val pct=change.multiply(BigDecimal("100")).divide(old,4,RoundingMode.HALF_UP)
-                            delta.text=(if(change.signum()>=0)"▲ +" else "▼ ")+change.setScale(2,RoundingMode.HALF_UP)+" USDT  ("+pct+"%)"
+                            delta.text=(if(change.signum()>=0)"▲ +" else "▼ ")+DemoPairs.price(change)+" USDT  ("+pct+"%)"
                             delta.setTextColor(if(change.signum()>=0)green else red)
                         }else{delta.text="Đã nhận giá từ Binance Demo";delta.setTextColor(muted)}
                         quoteTime.text="Cập nhật "+java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(lastQuoteAt))+" • mỗi 3 giây"
                         quoteTime.setTextColor(muted)
                     }
-                }catch(e:Exception){handler.post{if(!isDestroyed){quoteTime.text="MẤT KẾT NỐI • Đang thử lại";quoteTime.setTextColor(red)}}}
+                }catch(e:Exception){val failedPair=feedPair;handler.post{if(!isDestroyed&&failedPair==selectedPair){quoteTime.text="MẤT KẾT NỐI • Đang thử lại";quoteTime.setTextColor(red)}}}
             },0,3,TimeUnit.SECONDS)
         }
     }
@@ -316,6 +417,6 @@ class Grid40Activity:Activity(){
         if(::prefs.isInitialized&&hasSession()&&!Grid40Service.alive&&prefs.getBoolean(Grid40Store.AUTORESTART,true))
             try{foreground(Grid40Service.RECOVER)}catch(e:Exception){showError(e)}
     }
-    override fun onStop(){feed?.shutdownNow();feed=null;super.onStop()}
+    override fun onStop(){feed?.shutdownNow();feed=null;scanGeneration++;scanner?.shutdownNow();scanner=null;scanning=false;scanButton.isEnabled=true;super.onStop()}
     override fun onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy()}
 }
