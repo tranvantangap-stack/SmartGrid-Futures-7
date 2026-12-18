@@ -1,188 +1,296 @@
 package com.smartgrid.futures
 
-import android.content.Context
+import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
-import android.os.Bundle
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
+import android.view.Gravity
+import android.view.View
 import android.widget.*
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import java.math.BigDecimal
+import java.math.RoundingMode
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
-class Grid40Activity:android.app.Activity(){
+class Grid40Activity:Activity(){
+    private val bg=0xff0b1220.toInt()
+    private val cardColor=0xff142035.toInt()
+    private val fieldColor=0xff091526.toInt()
+    private val textColor=0xffe9f1fc.toInt()
+    private val muted=0xffa5b9ce.toInt()
+    private val gold=0xfff0c46c.toInt()
+    private val green=0xff18b981.toInt()
+    private val red=0xffe65364.toInt()
     private lateinit var prefs:android.content.SharedPreferences
     private lateinit var status:TextView
-    private val inputs=linkedMapOf<Int,EditText>()
+    private lateinit var quote:TextView
+    private lateinit var delta:TextView
+    private lateinit var quoteTime:TextView
+    private lateinit var pnl:TextView
+    private lateinit var metrics:TextView
+    private lateinit var protection:TextView
+    private lateinit var log:TextView
+    private lateinit var apiSaved:TextView
     private lateinit var key:EditText
     private lateinit var secret:EditText
     private lateinit var step:EditText
+    private lateinit var leverage:EditText
     private lateinit var profit:EditText
     private lateinit var loss:EditText
-    private lateinit var lev:EditText
-    private lateinit var mode:Spinner
+    private lateinit var trail:EditText
+    private lateinit var activation:EditText
+    private lateinit var giveback:EditText
     private lateinit var every:CheckBox
     private lateinit var autoRestart:CheckBox
-    private lateinit var apiSaved:TextView
-    private lateinit var panel:TextView
-    private lateinit var logView:TextView
+    private lateinit var startButton:Button
+    private lateinit var stopButton:Button
+    private val inputs=linkedMapOf<Int,EditText>()
     private val priceLabels=linkedMapOf<Int,TextView>()
-    private val handler=android.os.Handler(android.os.Looper.getMainLooper())
+    private val handler=Handler(Looper.getMainLooper())
+    private var feed:ScheduledExecutorService?=null
+    private var priorQuote:BigDecimal?=null
+    private var lastQuoteAt=0L
     private val refresh=object:Runnable{override fun run(){refreshStatus();handler.postDelayed(this,1000)}}
-    private fun field(parent:LinearLayout,title:String,value:String,secretMode:Boolean=false):EditText{
-        parent.addView(TextView(this).apply{text=title;setTextColor(Color.DKGRAY);textSize=13f})
-        return EditText(this).apply{
-            setSingleLine(true);setText(value);textSize=15f
-            inputType=if(secretMode)InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT
-            parent.addView(this)
-        }
+    private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+    private fun rounded(color:Int,r:Int=14,stroke:Int?=null)=GradientDrawable().apply{
+        setColor(color);cornerRadius=dp(r).toFloat();if(stroke!=null)setStroke(dp(1),stroke)
+    }
+    private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+    private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+    private fun label(value:String,size:Float=13f,color:Int=muted,bold:Boolean=false)=TextView(this).apply{
+        text=value;textSize=size;setTextColor(color);if(bold)setTypeface(null,Typeface.BOLD)
+    }
+    private fun add(parent:LinearLayout,child:View,top:Int=0,bottom:Int=0){
+        parent.addView(child,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(top);bottomMargin=dp(bottom)})
+    }
+    private fun section(parent:LinearLayout,name:String):LinearLayout{
+        val v=col().apply{background=rounded(cardColor);setPadding(dp(14),dp(12),dp(14),dp(12))}
+        if(name.isNotBlank())add(v,label(name,15f,textColor,true),0,8)
+        add(parent,v,10);return v
+    }
+    private fun field(parent:LinearLayout,name:String,value:String,input:Int=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL):EditText{
+        add(parent,label(name),6,3)
+        val f=EditText(this).apply{
+            setSingleLine(true);inputType=input;setText(value);setTextColor(textColor);setHintTextColor(muted)
+            textSize=15f;setPadding(dp(10),dp(8),dp(10),dp(8));background=rounded(fieldColor,8,0xff30425a.toInt())
+            selectAllOnFocus=false;minHeight=dp(45)
+        };add(parent,f);return f
+    }
+    private fun showError(e:Exception){
+        val msg="BỊ LỖI: "+(e.message?:"Không rõ lỗi")
+        status.text=msg
+        getSharedPreferences("grid40_status",MODE_PRIVATE).edit().putString("status",msg).apply()
+    }
+    private fun button(textValue:String,color:Int=0xff293d55.toInt(),callback:()->Unit)=Button(this).apply{
+        text=textValue;isAllCaps=false;textSize=14f;setTypeface(null,Typeface.BOLD);setTextColor(Color.WHITE)
+        background=rounded(color,9);minHeight=dp(46);setPadding(dp(9),dp(7),dp(9),dp(7))
+        setOnClickListener{try{callback()}catch(e:Exception){showError(e)}}
+    }
+    private fun two(parent:LinearLayout,a:View,b:View){
+        val r=row();r.addView(a,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)})
+        r.addView(b,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(5)});add(parent,r,8)
+    }
+    private fun check(parent:LinearLayout,name:String,checked:Boolean):CheckBox{
+        val c=CheckBox(this).apply{text=name;isChecked=checked;setTextColor(textColor);buttonTintList=android.content.res.ColorStateList.valueOf(gold)}
+        add(parent,c,5);return c
     }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
-        window.statusBarColor=0xff142642.toInt()
+        window.statusBarColor=bg;window.navigationBarColor=bg
         prefs=Grid40Store.prefs(this)
-        val st=getSharedPreferences("grid40_status",MODE_PRIVATE)
-        if(st.getBoolean("running",false)&&!Grid40Service.alive)st.edit().putBoolean("running",false).putString("status",if(hasSession())"Có phiên đã lưu • đang chờ khôi phục" else "ĐÃ DỪNG • Kiểm tra vị thế Demo").apply()
-        val root=LinearLayout(this).apply{orientation=1;setPadding(22,20,22,25);setBackgroundColor(0xfff4f7fb.toInt())}
-        root.addView(TextView(this).apply{text="BTC GRID 40 • V2.2 M5";textSize=21f;setTextColor(0xff163967.toInt());gravity=17})
-        root.addView(TextView(this).apply{text="LONG +1…+20  |  SHORT -1…-20\nBinance Futures Demo • Không giao dịch tiền thật";textSize=13f;gravity=17})
-        status=TextView(this).apply{text="Trạng thái: chưa chạy";textSize=15f;setTextColor(0xff163967.toInt());setPadding(8,12,8,12)}
-        root.addView(status)
-        panel=TextView(this).apply{textSize=16f;setTextColor(0xff163967.toInt());setPadding(8,8,8,8)}
-        root.addView(panel)
-        key=field(root,"API Key Demo",prefs.getString("key","")?:"")
-        secret=field(root,"API Secret Demo",prefs.getString("secret","")?:"",true)
-        val reveal=CheckBox(this).apply{text="Hiện API Secret";setOnCheckedChangeListener{_,checked->
+        val s=getSharedPreferences("grid40_status",MODE_PRIVATE)
+        if(s.getBoolean("running",false)&&!Grid40Service.alive)s.edit().putBoolean("running",false).putString("status",if(hasSession())"Phiên lưu đang chờ khôi phục" else "BOT ĐÃ DỪNG").apply()
+        val root=col().apply{setPadding(dp(13),dp(10),dp(13),dp(24));setBackgroundColor(bg)}
+        add(root,label("SUPPER MAN",32f,gold,true))
+        add(root,label("BTCUSDT  /  BINANCE FUTURES DEMO",12f,muted,true),0,4)
+        val market=section(root,"GIÁ BTCUSDT • DEMO")
+        quote=label("—",33f,textColor,true);add(market,quote)
+        delta=label("Chờ báo giá trực tiếp",14f,muted);add(market,delta,3)
+        quoteTime=label("Chưa có dữ liệu",12f,muted);add(market,quoteTime,3)
+        val pCard=section(root,"TỔNG LỜI / LỖ")
+        pnl=label("— USDT",28f,textColor,true);add(pCard,pnl)
+        metrics=label("Lượt: —  |  Ô: —\nLONG —  |  SHORT —",14f,textColor);add(pCard,metrics,4)
+        protection=label("Bảo vệ tổng: —\nSL di động: —\nSL dự phòng Binance: —",12f,muted);add(pCard,protection,7)
+        val control=section(root,"BẢNG ĐIỀU KHIỂN")
+        status=label("Chưa chạy",14f,textColor,true);add(control,status)
+        startButton=button("▶ BẬT BOT",red){startBot()}
+        stopButton=button("■ TẮT BOT",0xff069466.toInt()){stopBot()}
+        two(control,startButton,stopButton)
+        two(control,button("Ⅱ Tạm dừng"){command(Grid40Service.PAUSE)},button("▶ Tiếp tục"){command(Grid40Service.RESUME)})
+        add(control,button("ĐÓNG TỔNG LONG + SHORT",0xff3d506b.toInt()){stopBot()},8)
+        autoRestart=check(control,"Tự khôi phục sau gián đoạn",prefs.getBoolean(Grid40Store.AUTORESTART,true))
+        autoRestart.setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean(Grid40Store.AUTORESTART,checked).commit()}
+        add(control,button("CÀI ĐẶT PIN CHẠY NỀN"){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))},4)
+        val aps=section(root,"KẾT NỐI BINANCE DEMO")
+        key=field(aps,"API Key Demo",prefs.getString("key","")?:"",InputType.TYPE_CLASS_TEXT)
+        secret=field(aps,"API Secret Demo",prefs.getString("secret","")?:"",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        check(aps,"Hiện Secret Key",false).setOnCheckedChangeListener{_,checked->
             secret.transformationMethod=if(checked)null else android.text.method.PasswordTransformationMethod.getInstance()
             secret.setSelection(secret.text.length)
-        }}
-        root.addView(reveal)
-        apiSaved=TextView(this).apply{text=if(prefs.getString("key","").isNullOrBlank())"Chưa lưu API" else "API Demo đã lưu mã hóa";setTextColor(0xff168459.toInt())}
-        root.addView(apiSaved)
-        root.addView(Button(this).apply{text="LƯU API DEMO";setOnClickListener{
-            try{saveApi();apiSaved.text="Đã lưu API Demo mã hóa"}catch(e:Exception){apiSaved.text="BỊ LỖI: "+e.message}
-        }})
-        root.addView(Button(this).apply{text="KIỂM TRA API DEMO";setOnClickListener{
-            try{saveApi();startForegroundService(Intent(this@Grid40Activity,Grid40Service::class.java).setAction(Grid40Service.CHECK))}
-            catch(e:Exception){apiSaved.text="BỊ LỖI: "+e.message}
-        }})
-        autoRestart=CheckBox(this).apply{text="Tự khôi phục bot sau gián đoạn";isChecked=prefs.getBoolean(Grid40Store.AUTORESTART,true)
-            setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean(Grid40Store.AUTORESTART,checked).commit()}}
-        root.addView(autoRestart)
-        root.addView(TextView(this).apply{text="Quét M5: nến đã đóng tăng → LONG; giảm → SHORT. Thông báo khi có tín hiệu và khi khớp lệnh.";textSize=13f})
-        root.addView(Button(this).apply{text="CÀI ĐẶT PIN CHẠY NỀN";setOnClickListener{
-            try{startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))}
-            catch(_:Exception){startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))}
-        }})
-        step=field(root,"Bước giá (%) từ 0.01 đến 100",prefs.getString("g40step","0.2")?:"0.2")
-        lev=field(root,"Đòn bẩy (1 đến 5)",prefs.getString("g40lev","1")?:"1")
-        profit=field(root,"Đóng tất cả khi P/L tổng đạt (+USDT) — 0 = tắt",prefs.getString("g40profit","0")?:"0")
-        loss=field(root,"Đóng tất cả khi lỗ tổng đạt (-USDT) — bắt buộc > 0",prefs.getString("g40loss","15")?:"15")
-        root.addView(TextView(this).apply{text="Chế độ giao dịch";textSize=14f})
-        mode=Spinner(this)
-        mode.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("KIỂM THỬ GIÁ (không cần API)","MÔ PHỎNG giá Binance Demo","DEMO API (đặt lệnh trên Demo)"))
-        mode.setSelection(0)
-        root.addView(mode)
-        every=CheckBox(this).apply{text="Vào từng ô (bỏ chọn: 1 → 3 → 5; Short đối xứng)";isChecked=prefs.getBoolean("g40every",false)}
-        root.addView(every)
-        root.addView(TextView(this).apply{text="40 Ô LƯỚI — USDT giá trị vị thế, không phải tiền ký quỹ. Vuốt ngang để chỉnh.";setTextColor(0xff163967.toInt());textSize=15f})
-        fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+        }
+        apiSaved=label(if(prefs.getString("key","").isNullOrBlank())"Chưa lưu API Demo" else "API Demo đã lưu mã hóa",13f,gold);add(aps,apiSaved,4)
+        two(aps,button("LƯU API"){saveApi();apiSaved.text="Đã lưu API Demo mã hóa";status.text="Đã lưu API"},
+            button("KIỂM TRA API"){saveApi();foreground(Grid40Service.CHECK)})
+        add(aps,label("API chỉ gửi đến demo-fapi.binance.com. Không có chế độ tiền thật, không mô phỏng giá.",12f,muted),7)
+        add(aps,button("ĐÓNG KHẨN CẤP BTCUSDT DEMO",0xffa82f43.toInt()){emergency()},8)
+        val risk=section(root,"CẤU HÌNH LƯỚI & BẢO VỆ")
+        step=field(risk,"Bước giá (%) • 0.01 – 100",prefs.getString("g40step","0.2")?:"0.2")
+        leverage=field(risk,"Đòn bẩy • 1 – 5",prefs.getString("g40lev","1")?:"1",InputType.TYPE_CLASS_NUMBER)
+        add(risk,label("Chốt lời từng lệnh: 2 ô lưới",13f,gold,true),7)
+        every=check(risk,"Vào từng ô (tắt: 1 → 3 → 5…)",prefs.getBoolean("g40every",false))
+        trail=field(risk,"Cắt lỗ di động • 1 – 3 ô",prefs.getString("smTrail","1")?:"1",InputType.TYPE_CLASS_NUMBER)
+        activation=field(risk,"Kích hoạt bảo vệ tổng khi lời (USDT) • 0 = tắt",prefs.getString("smActivation","5")?:"5")
+        giveback=field(risk,"Cho phép giảm từ đỉnh P/L (USDT)",prefs.getString("smGiveback","1")?:"1")
+        profit=field(risk,"TP tổng cố định (USDT) • 0 = tắt",prefs.getString("g40profit","0")?:"0")
+        loss=field(risk,"SL tổng cố định (USDT, nhập số dương)",prefs.getString("g40loss","15")?:"15")
+        add(risk,label("SL dự phòng được gửi tới Binance khi mở vị thế đầu tiên mỗi chiều; SL di động được theo dõi bởi bot.",12f,muted),8)
+        val grids=section(root,"30 Ô LƯỚI • TIỀN MỖI LỆNH")
+        add(grids,label("Giá trị vị thế USDT từ 6; Binance có thể yêu cầu mức tối thiểu lớn hơn. Vuốt ngang để chỉnh toàn bộ.",12f,muted))
+        val fillAll=field(grids,"Điền cùng giá trị cho cả 30 ô",prefs.getString("g40cell1","6")?:"6")
+        add(grids,button("ÁP DỤNG CHO 30 Ô"){
+            val n=fillAll.text.toString().toBigDecimal();require(n>=BigDecimal("6")){"Mỗi ô cần từ 6 USDT"}
+            inputs.values.forEach{it.setText(n.toPlainString())}
+        },5)
         for(direction in listOf(1,-1)){
-            root.addView(TextView(this).apply{text=if(direction>0)"LONG • 0 đến +20" else "SHORT • 0 đến -20";textSize=17f;setTextColor(if(direction>0)0xff168459.toInt() else 0xffba4935.toInt())})
-            val bar=LinearLayout(this).apply{orientation=0}
-            for(i in 0..20){
-                val cell=direction*i
-                val column=LinearLayout(this).apply{orientation=1;setPadding(4,4,4,4)}
-                column.addView(TextView(this).apply{text=if(cell>0)"+$cell" else "$cell";gravity=17;textSize=15f;setTextColor(if(direction>0)0xff168459.toInt() else 0xffba4935.toInt())})
-                if(i>0){
-                    val priceLabel=TextView(this).apply{text="—";gravity=17;textSize=10f}
-                    priceLabels[cell]=priceLabel;column.addView(priceLabel)
-                    val edit=EditText(this).apply{setSingleLine(true);gravity=17;inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;setText(prefs.getString("g40cell$cell","6")?:"6");textSize=14f}
-                    inputs[cell]=edit;column.addView(edit)
-                }else column.addView(TextView(this).apply{text="Neo giá";gravity=17;textSize=12f})
-                bar.addView(column,LinearLayout.LayoutParams(dp(98),dp(100)))
+            val c=if(direction>0)green else red
+            add(grids,label(if(direction>0)"LONG  +1 … +15" else "SHORT  -1 … -15",16f,c,true),10,5)
+            val bar=row()
+            for(i in 0..15){
+                val cell=i*direction
+                val tile=col().apply{background=rounded(fieldColor,8,0xff30425a.toInt());setPadding(dp(6),dp(7),dp(6),dp(6))}
+                add(tile,label(if(cell>0)"+$cell" else "$cell",15f,c,true).apply{gravity=Gravity.CENTER})
+                val pl=label("—",12f,muted).apply{gravity=Gravity.CENTER};add(tile,pl,4)
+                if(i!=0){
+                    priceLabels[cell]=pl
+                    val f=EditText(this).apply{setSingleLine(true);inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                        setText(prefs.getString("g40cell$cell","6")?:"6");setTextColor(textColor);textSize=15f;gravity=Gravity.CENTER
+                        setPadding(dp(4),dp(6),dp(4),dp(6));background=rounded(0xff1c2f45.toInt(),6)}
+                    inputs[cell]=f;add(tile,f,5)
+                }else add(tile,label("Neo",12f,muted).apply{gravity=Gravity.CENTER},6)
+                bar.addView(tile,LinearLayout.LayoutParams(dp(100),dp(104)).apply{marginEnd=dp(5)})
             }
-            root.addView(HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=true;addView(bar)})
+            add(grids,HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=true;addView(bar)},3)
         }
-        fun button(title:String,cb:()->Unit){root.addView(Button(this).apply{text=title;setOnClickListener{try{cb()}catch(e:Exception){getSharedPreferences("grid40_status",MODE_PRIVATE).edit().putString("status","BỊ LỖI: "+e.message).putLong("seen",System.currentTimeMillis()).apply();refreshStatus()}}})}
-        fun save(){
-            require(!getSharedPreferences("grid40_status",MODE_PRIVATE).getBoolean("running",false)&&!hasSession()){"Khôi phục hoặc dừng phiên trước khi đổi cấu hình"}
-            if(prefs.getBoolean("g40unresolved",false)||prefs.getBoolean(Grid40Store.PENDING,false)){
-                require(key.text.toString().trim()==prefs.getString("key","") && secret.text.toString().trim()==prefs.getString("secret","")){"Phiên Demo còn vị thế; không đổi API cho đến khi đóng"}
-            }
-            val s=step.text.toString().toBigDecimal()
-            require(s>=BigDecimal("0.01") && s<=BigDecimal("100")){"Bước giá ngoài phạm vi"}
-            require(lev.text.toString().toInt() in 1..5){"Đòn bẩy ngoài phạm vi"}
-            require(profit.text.toString().toBigDecimal()>=BigDecimal.ZERO){"Chốt lời tổng không hợp lệ"}
-            require(loss.text.toString().toBigDecimal()>BigDecimal.ZERO){"Bắt buộc đặt giới hạn lỗ tổng"}
-            for((_,entry) in inputs)require(entry.text.toString().toBigDecimal()>=BigDecimal("6")){"Mỗi ô phải >= 6 USDT"}
-            prefs.edit().apply {
-                putString("key",key.text.toString().trim());putString("secret",secret.text.toString().trim())
-                putString("g40step",step.text.toString());putString("g40lev",lev.text.toString())
-                putString("g40profit",profit.text.toString());putString("g40loss",loss.text.toString());putBoolean("g40every",every.isChecked)
-                for((cell,e) in inputs)putString("g40cell$cell",e.text.toString())
-                check(commit()){"Không lưu được cấu hình"}
-            }
-        }
-        button("LƯU 40 Ô VÀ CẤU HÌNH"){save();getSharedPreferences("grid40_status",MODE_PRIVATE).edit().putString("status","Đã lưu mã hóa 40 ô").apply()}
-        fun action(a:String){startService(Intent(this,Grid40Service::class.java).apply{action=a})}
-        fun foreground(a:String){startForegroundService(Intent(this,Grid40Service::class.java).apply{action=a})}
-        button("▶ KHÔI PHỤC PHIÊN ĐÃ LƯU"){require(hasSession()){"Không có phiên đang lưu"};foreground(Grid40Service.RECOVER)}
-        button("▶ CHẠY BOT 2 CHIỀU"){
-            if(hasSession()){foreground(Grid40Service.RECOVER);return@button}
-            save()
-            val a=when(mode.selectedItemPosition){0->Grid40Service.START_TEST;1->Grid40Service.START_SIM;else->Grid40Service.START_DEMO}
-            if(a==Grid40Service.START_DEMO){
-                require(key.text.isNotBlank()&&secret.text.isNotBlank()){"Thiếu API Demo"}
-                android.app.AlertDialog.Builder(this).setTitle("Chạy trên tài khoản Demo").setMessage("Bot chỉ giao dịch BTCUSDT Demo. Dùng tài khoản Demo riêng, không mở lệnh bên ngoài khi bot đang chạy. Bạn có thể dùng kịch bản kiểm thử trước.").setNegativeButton("Hủy",null).setPositiveButton("Chạy Demo"){_,_->foreground(a)}.show()
-            }else foreground(a)
-        }
-        button("Ⅱ TẠM DỪNG MỞ LỆNH"){action(Grid40Service.PAUSE)}
-        button("▶ TIẾP TỤC"){action(Grid40Service.RESUME)}
-        button("CHỐT LỜI / CẮT LỖ TỔNG • ĐÓNG HAI CHIỀU"){action(Grid40Service.CLOSE)}
-        button("■ DỪNG BOT (không tự đóng vị thế)"){if(Grid40Service.alive)action(Grid40Service.STOP) else {Grid40Store.clear(prefs);getSharedPreferences("grid40_status",MODE_PRIVATE).edit().putBoolean("running",false).putString("status","ĐÃ DỪNG • Không tự khôi phục. Kiểm tra vị thế Demo.").apply()}}
-        button("ĐÓNG KHẨN CẤP BTCUSDT DEMO (khi bot đã dừng)"){
-            require(!getSharedPreferences("grid40_status",MODE_PRIVATE).getBoolean("running",false)){"Dùng nút đóng hai chiều khi bot đang chạy"}
-            android.app.AlertDialog.Builder(this).setTitle("Đóng toàn bộ BTCUSDT Demo?").setMessage("Sẽ đóng cả vị thế LONG và SHORT BTCUSDT trong tài khoản Demo đã lưu API, kể cả vị thế do bạn tự mở. Không tác động tài khoản thật.").setNegativeButton("Hủy",null).setPositiveButton("Xác nhận"){_,_->foreground(Grid40Service.EMERGENCY)}.show()
-        }
-        logView=TextView(this).apply{textSize=12f;setTextColor(Color.DKGRAY)}
-        root.addView(TextView(this).apply{text="NHẬT KÝ LỆNH";textSize=16f})
-        root.addView(logView)
-        if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),40)
+        add(grids,button("LƯU CẤU HÌNH 30 Ô",0xff304e74.toInt()){saveConfig();status.text="Đã lưu cấu hình"},8)
+        val hist=section(root,"NHẬT KÝ GIAO DỊCH")
+        log=label("Chưa có lệnh",13f,muted);add(hist,log)
+        val scroll=ScrollView(this).apply{isFillViewport=true;addView(root)}
+        setContentView(scroll)
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),40)
         handler.post(refresh)
-        root.addView(TextView(this).apply{text="LƯU Ý: 6 USDT có thể dưới mức lệnh tối thiểu của BTCUSDT. Đang kiểm thử phần mềm; không dùng tiền thật. Không bảo đảm chạy 24/7 trên Android.";textSize=12f})
-        val scroll=ScrollView(this);scroll.addView(root);setContentView(scroll)
     }
     private fun hasSession()=!prefs.getString(Grid40Store.ACTIVE,"").isNullOrBlank()
+    private fun canEdit()= !Grid40Service.alive&&!hasSession()
     private fun saveApi(){
-        require(!Grid40Service.alive&&!hasSession()){"Dừng phiên trước khi lưu hoặc kiểm tra API"}
-        val k=key.text.toString().trim()
-        val s=secret.text.toString().trim()
+        require(canEdit()){"Dừng phiên hiện tại trước khi đổi API"}
+        val k=key.text.toString().trim();val s=secret.text.toString().trim()
         require(k.isNotBlank()&&s.isNotBlank()){"Nhập đủ API Key và Secret Key Demo"}
         if(prefs.getBoolean("g40unresolved",false)||prefs.getBoolean(Grid40Store.PENDING,false))
-            require(k==prefs.getString("key","")&&s==prefs.getString("secret","")){"Còn vị thế hoặc lệnh chưa xác nhận; không đổi API"}
+            require(k==prefs.getString("key","")&&s==prefs.getString("secret","")){"Còn vị thế chưa xác nhận; không thay đổi API"}
         check(prefs.edit().putString("key",k).putString("secret",s).commit()){"Không lưu được API"}
+    }
+    private fun saveConfig(){
+        require(canEdit()){"Dừng phiên trước khi đổi cấu hình"}
+        require(step.text.toString().toBigDecimal() in BigDecimal("0.01")..BigDecimal("100")){"Bước giá ngoài phạm vi"}
+        require(leverage.text.toString().toInt() in 1..5){"Đòn bẩy ngoài phạm vi"}
+        require(trail.text.toString().toInt() in 1..3){"SL di động phải từ 1 đến 3 ô"}
+        val a=activation.text.toString().toBigDecimal();val g=giveback.text.toString().toBigDecimal()
+        require(a.signum()>=0&&g.signum()>0&&(a.signum()==0||a>g)){"Mức kích hoạt bảo vệ tổng phải lớn hơn mức giảm"}
+        require(profit.text.toString().toBigDecimal().signum()>=0&&loss.text.toString().toBigDecimal().signum()>0){"TP/SL tổng không hợp lệ"}
+        require(inputs.values.all{it.text.toString().toBigDecimal()>=BigDecimal("6")}){"Mỗi ô phải ít nhất 6 USDT"}
+        val ed=prefs.edit().putString("g40step",step.text.toString()).putString("g40lev",leverage.text.toString())
+            .putString("smTrail",trail.text.toString()).putString("smActivation",activation.text.toString()).putString("smGiveback",giveback.text.toString())
+            .putString("g40profit",profit.text.toString()).putString("g40loss",loss.text.toString()).putBoolean("g40every",every.isChecked)
+        for((cell,f) in inputs)ed.putString("g40cell$cell",f.text.toString())
+        check(ed.commit()){"Không lưu được cấu hình"}
+    }
+    private fun foreground(a:String){startForegroundService(Intent(this,Grid40Service::class.java).setAction(a))}
+    private fun command(a:String){require(Grid40Service.alive){"Bot chưa chạy"};startService(Intent(this,Grid40Service::class.java).setAction(a))}
+    private fun startBot(){
+        if(hasSession()){foreground(Grid40Service.RECOVER);return}
+        require(!Grid40Service.alive){"Bot đang hoạt động"}
+        saveConfig();saveApi()
+        AlertDialog.Builder(this).setTitle("BẬT SUPPER MAN DEMO")
+            .setMessage("Bot sẽ gửi lệnh trực tiếp đến tài khoản Binance Futures Demo. Không mở vị thế BTCUSDT ngoài bot và không dùng API thật.")
+            .setNegativeButton("Hủy",null).setPositiveButton("Bật"){_,_->foreground(Grid40Service.START_DEMO)}.show()
+    }
+    private fun stopBot(){
+        if(!Grid40Service.alive&&!hasSession()){
+            require(prefs.getBoolean("g40unresolved",false)||prefs.getBoolean(Grid40Store.PENDING,false)){"Bot đã dừng"};emergency();return
+        }
+        AlertDialog.Builder(this).setTitle("Tắt bot và đóng vị thế?")
+            .setMessage("Đóng các vị thế do bot quản lý, hủy SL dự phòng khi vị thế đã hết, rồi dừng.")
+            .setNegativeButton("Hủy",null).setPositiveButton("Đóng & tắt"){_,_->
+                if(Grid40Service.alive)command(Grid40Service.CLOSE) else{
+                    prefs.edit().putBoolean(Grid40Store.CLOSING,true).commit();foreground(Grid40Service.RECOVER)
+                }
+            }.show()
+    }
+    private fun emergency(){
+        require(!Grid40Service.alive){"Nếu bot đang chạy, dùng nút Tắt bot"}
+        AlertDialog.Builder(this).setTitle("Đóng khẩn cấp Demo?")
+            .setMessage("Đóng TOÀN BỘ vị thế BTCUSDT Demo bằng API đã lưu, kể cả vị thế tự mở; hủy SL do SUPPER MAN tạo.")
+            .setNegativeButton("Hủy",null).setPositiveButton("Xác nhận"){_,_->foreground(Grid40Service.EMERGENCY)}.show()
+    }
+    private fun refreshStatus(){
+        if(!::status.isInitialized)return
+        val st=getSharedPreferences("grid40_status",MODE_PRIVATE)
+        val statusText=st.getString("status","Chưa chạy")?:""
+        status.text=statusText
+        status.setTextColor(if(statusText.contains("LỖI")||statusText.contains("MẤT KẾT NỐI"))red else if(st.getBoolean("running",false))green else muted)
+        val n=st.getString("pnl","—")?:"—";pnl.text="$n USDT";pnl.setTextColor(if(n.startsWith("-"))red else if(n=="—")textColor else green)
+        metrics.text="Neo 0: "+st.getString("anchor","—")+"  |  Ô: "+st.getString("cell","—")+"\n"+st.getString("legs","LONG — | SHORT —")
+        protection.text="Đỉnh P/L: "+st.getString("peak","—")+"  |  Sàn bảo vệ: "+st.getString("floor","—")+
+            "\nSL di động: "+st.getString("localStops","—")+"\nSL dự phòng Binance: "+st.getString("serverStop","—")
+        log.text=st.getString("history","Chưa có lệnh")
+        val prices=(st.getString("gridPrices","")?:"").split("|")
+        if(prices.size==31)for((c,l) in priceLabels)l.text=prices[c+15]
+        if(lastQuoteAt>0&&System.currentTimeMillis()-lastQuoteAt>12000){
+            quoteTime.text="MẤT KẾT NỐI • Giá cũ";quoteTime.setTextColor(red)
+        }
+        startButton.isEnabled=!Grid40Service.alive
+        startButton.alpha=if(startButton.isEnabled)1f else 0.65f
+    }
+    override fun onStart(){
+        super.onStart()
+        val market=GridDemoApi("","")
+        feed=Executors.newSingleThreadScheduledExecutor().also{executor->
+            executor.scheduleAtFixedRate({
+                try{
+                    val current=market.price()
+                    require(current.signum()>0)
+                    handler.post{
+                        if(isDestroyed)return@post
+                        val old=priorQuote;priorQuote=current;lastQuoteAt=System.currentTimeMillis()
+                        quote.text=current.setScale(2,RoundingMode.HALF_UP).toPlainString()+" USDT"
+                        if(old!=null&&old.signum()>0){
+                            val change=current-old
+                            val pct=change.multiply(BigDecimal("100")).divide(old,4,RoundingMode.HALF_UP)
+                            delta.text=(if(change.signum()>=0)"▲ +" else "▼ ")+change.setScale(2,RoundingMode.HALF_UP)+" USDT  ("+pct+"%)"
+                            delta.setTextColor(if(change.signum()>=0)green else red)
+                        }else{delta.text="Đã nhận giá từ Binance Demo";delta.setTextColor(muted)}
+                        quoteTime.text="Cập nhật "+java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(java.util.Date(lastQuoteAt))+" • mỗi 3 giây"
+                        quoteTime.setTextColor(muted)
+                    }
+                }catch(e:Exception){handler.post{if(!isDestroyed){quoteTime.text="MẤT KẾT NỐI • Đang thử lại";quoteTime.setTextColor(red)}}}
+            },0,3,TimeUnit.SECONDS)
+        }
     }
     override fun onResume(){
         super.onResume()
-        if(::prefs.isInitialized&&hasSession()&&!Grid40Service.alive&&prefs.getBoolean(Grid40Store.AUTORESTART,true)){
-            try{startForegroundService(Intent(this,Grid40Service::class.java).setAction(Grid40Service.RECOVER))}
-            catch(e:Exception){getSharedPreferences("grid40_status",MODE_PRIVATE).edit().putString("status","Mở lại bot để khôi phục: "+e.message).apply()}
-        }
+        if(::prefs.isInitialized&&hasSession()&&!Grid40Service.alive&&prefs.getBoolean(Grid40Store.AUTORESTART,true))
+            try{foreground(Grid40Service.RECOVER)}catch(e:Exception){showError(e)}
     }
-    private fun refreshStatus(){
-        if(!::status.isInitialized||!::panel.isInitialized||!::logView.isInitialized)return
-        val st=getSharedPreferences("grid40_status",MODE_PRIVATE)
-        val current=st.getString("status","Chưa chạy")?:""
-        val age=System.currentTimeMillis()-st.getLong("seen",0)
-        status.text=if(st.getBoolean("running",false)&&age>90000) "Không có cập nhật quá 90 giây • kiểm tra kết nối\n"+current else current
-        status.setTextColor(if(current.contains("LỖI")||current.contains("MẤT KẾT NỐI"))0xffb23a39.toInt() else 0xff163967.toInt())
-        val pnl=st.getString("pnl","—")?:"—"
-        panel.text="P/L TỔNG: $pnl USDT\nGiá: "+st.getString("price","—")+"  |  Ô: "+st.getString("cell","—")+"\nNeo 0: "+st.getString("anchor","—")+"\n"+st.getString("legs","LONG 0 | SHORT 0")
-        panel.setTextColor(if(pnl.startsWith("-"))0xffb23a39.toInt() else 0xff168459.toInt())
-        logView.text=st.getString("history","Chưa có lệnh")
-        val prices=(st.getString("gridPrices","")?:"").split("|")
-        if(prices.size==41)for((c,label) in priceLabels)label.text=prices[c+20]
-    }
-    override fun onDestroy(){handler.removeCallbacks(refresh);super.onDestroy()}
+    override fun onStop(){feed?.shutdownNow();feed=null;super.onStop()}
+    override fun onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy()}
 }

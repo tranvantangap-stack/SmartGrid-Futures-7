@@ -27,7 +27,7 @@ import java.io.IOException
 data class GridFill(val price:BigDecimal,val qty:BigDecimal)
 class Grid40Service:Service(){
  companion object{
-    const val START_DEMO="grid40.start.demo";const val START_SIM="grid40.start.sim";const val START_TEST="grid40.start.test"
+    const val START_DEMO="grid40.start.demo"
     const val PAUSE="grid40.pause";const val RESUME="grid40.resume";const val STOP="grid40.stop";const val CLOSE="grid40.close"
     const val CHECK="grid40.check";const val EMERGENCY="grid40.emergency";const val RECOVER="grid40.recover"
     const val CHANNEL="grid40status";const val ID=4010;const val ALERTS="grid40_entry"
@@ -57,7 +57,7 @@ class Grid40Service:Service(){
  }
  private fun statusPrefs()=getSharedPreferences("grid40_status",MODE_PRIVATE)
  private fun notification(message:String)=NotificationCompat.Builder(this,CHANNEL)
-    .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("BTC Grid 40 Demo")
+    .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("SUPPER MAN Demo")
     .setContentIntent(PendingIntent.getActivity(this,0,Intent(this,Grid40Activity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
     .setContentText(message.take(110)).setOngoing(true).build()
  private fun showStatus(message:String){
@@ -67,7 +67,7 @@ class Grid40Service:Service(){
  }
  override fun onCreate(){
     super.onCreate();alive=true
-    getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL,"BTC Grid 40 • chạy nền",NotificationManager.IMPORTANCE_LOW))
+    getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL,"SUPPER MAN • chạy nền",NotificationManager.IMPORTANCE_LOW))
     getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(ALERTS,"Tín hiệu và vào lệnh",NotificationManager.IMPORTANCE_HIGH))
  }
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
@@ -82,7 +82,7 @@ class Grid40Service:Service(){
         }
         return if(p.getBoolean(Grid40Store.AUTORESTART,true)&&!p.getString(Grid40Store.ACTIVE,"").isNullOrBlank())START_STICKY else START_NOT_STICKY
     }
-    val starts=listOf(START_DEMO,START_SIM,START_TEST)
+    val starts=listOf(START_DEMO)
     val saved=p.getString(Grid40Store.ACTIVE,"")?:""
     val recovering=(requested==RECOVER||requested==null||(requested in starts&&saved in starts))
     val action=if(recovering)saved else requested
@@ -104,22 +104,23 @@ class Grid40Service:Service(){
             holdWake()
             if(action==CHECK||action==EMERGENCY){
                 val api=GridDemoApi(p.getString("key","")?:"",p.getString("secret","")?:"")
-                api.checkConnection()
+                api.checkConnection();api.openAlgoOrders()
                 if(action==EMERGENCY){
                     Grid40Store.clear(p)
-                    api.closeAll();p.edit().putBoolean("g40unresolved",false).putBoolean(Grid40Store.PENDING,false).commit()
+                    check(p.edit().putBoolean(Grid40Store.PENDING,true).putBoolean("g40unresolved",true).commit()){"Không lưu được yêu cầu đóng"}
+                    api.closeAll();api.cancelOurBackups();p.edit().putBoolean("g40unresolved",false).putBoolean(Grid40Store.PENDING,false).commit()
                     showStatus("ĐÃ ĐÓNG toàn bộ BTCUSDT Demo; kiểm tra lệnh chờ trên Binance.")
                 }else showStatus("API DEMO KẾT NỐI THÀNH CÔNG • Hedge Mode đã bật")
             }else{
-                runGrid(action==START_DEMO,action==START_TEST,recovering)
+                runGrid(recovering)
                 Grid40Store.clear(p)
             }
         }catch(e:CancellationException){throw e}
         catch(e:Exception){
             // A pending or externally modified position must never trigger a fresh session automatically.
-            if(action in starts)Grid40Store.clear(p)
+            if(action in starts)p.edit().remove(Grid40Store.ACTIVE).commit()
             val message="BỊ LỖI — NGỪNG MỞ LỆNH: "+(e.message?:"Không rõ lỗi")+" | Kiểm tra vị thế Demo."
-            showStatus(message);alert("BTC Grid 40 • Lỗi an toàn",message)
+            showStatus(message);alert("SUPPER MAN • Lỗi an toàn",message)
         }finally{
             releaseWake()
             statusPrefs().edit().putBoolean("running",false).apply()
@@ -140,103 +141,142 @@ class Grid40Service:Service(){
  }
  private fun fmt(x:BigDecimal)=x.setScale(3,RoundingMode.HALF_UP).toPlainString()
  private fun cellName(c:Int)=if(c>0)"+$c" else "$c"
- private suspend fun runGrid(ordersEnabled:Boolean,scripted:Boolean,recovering:Boolean){
+ private suspend fun runGrid(recovering:Boolean){
     val p=encrypted()
     val step=BigDecimal(p.getString("g40step","0.2")?:"0.2")
     val loss=BigDecimal(p.getString("g40loss","15")?:"15")
     val profit=BigDecimal(p.getString("g40profit","0")?:"0")
     val lev=(p.getString("g40lev","1")?:"1").toInt()
-    val sizes=((1..20).toList()+(-1 downTo -20).toList()).associateWith{BigDecimal(p.getString("g40cell$it","6")?:"6")}
-    require(loss.signum()>0&&profit.signum()>=0&&lev in 1..5&&sizes.values.all{it>=BigDecimal("6")})
-    val api=if(ordersEnabled)GridDemoApi(p.getString("key","")?:"",p.getString("secret","")?:"") else null
+    val trail=(p.getString("smTrail","1")?:"1").toInt()
+    val activation=BigDecimal(p.getString("smActivation","5")?:"5")
+    val giveback=BigDecimal(p.getString("smGiveback","1")?:"1")
+    val sizes=((1..15).toList()+(-1 downTo -15).toList()).associateWith{BigDecimal(p.getString("g40cell$it","6")?:"6")}
+    require(loss.signum()>0&&profit.signum()>=0&&lev in 1..5&&trail in 1..3&&sizes.values.all{it>=BigDecimal("6")})
+    require(activation.signum()>=0&&giveback.signum()>0&&(activation.signum()==0||activation>giveback)){"Mức kích hoạt bảo vệ tổng phải lớn hơn mức giảm cho phép"}
+    val key=p.getString("key","")?:"";val secret=p.getString("secret","")?:""
+    require(key.isNotBlank()&&secret.isNotBlank()){"Chưa lưu API Demo"}
+    val api=GridDemoApi(key,secret)
     val market=GridDemoApi("","")
-    val config=Grid40Config(step,sizes,loss,profit,lev,p.getBoolean("g40every",false),
-        if(ordersEnabled)START_DEMO else if(scripted)START_TEST else START_SIM,
-        if(api!=null)Grid40Config.fingerprint(p.getString("key","")?:"",p.getString("secret","")?:"") else "")
+    val config=Grid40Config(step,sizes,loss,profit,lev,p.getBoolean("g40every",false),START_DEMO,
+       Grid40Config.fingerprint(key,secret),trail,activation,giveback)
     val checkpoint=if(recovering)p.getString(Grid40Store.CHECKPOINT,null)?.let{Grid40Checkpoint.decode(it)} else null
     checkpoint?.verifyConfig(config)
-    check(!p.getBoolean(Grid40Store.PENDING,false)){"Có lệnh Demo chưa xác nhận sau gián đoạn. Không tự gửi lại. Kiểm tra Binance hoặc đóng khẩn cấp."}
-    if(api!=null){
-        if(checkpoint==null)check(!p.getBoolean("g40unresolved",false)){"Phiên Demo trước chưa được xác nhận đóng. Kiểm tra và đóng thủ công trước khi chạy mới."}
-        retryRead("Kiểm tra Demo"){api.syncTime();api.prepare(lev,checkpoint!=null)}
-        if(checkpoint!=null)retryRead("Đối chiếu vị thế đã lưu"){api.verify(checkpoint.engine,lev)}
-    }
-    var trend=if(scripted)1 else 0
-    if(checkpoint==null&&!scripted){
+    check(!p.getBoolean(Grid40Store.PENDING,false)){"Có lệnh Demo chưa xác nhận. Không tự gửi lại; kiểm tra Binance."}
+    if(checkpoint==null)check(!p.getBoolean("g40unresolved",false)){"Phiên trước chưa được xác nhận đóng. Kiểm tra Binance trước khi chạy mới."}
+    retryRead("Xác thực Binance Demo"){api.syncTime();api.prepare(lev,checkpoint!=null)}
+    val stops=checkpoint?.stops?.toMutableMap()?:mutableMapOf<String,BackupStop>()
+
+    var trend=0
+    if(checkpoint==null){
         while(trend==0&&!stopRequested&&!closeRequested){
-            showStatus("ĐANG QUÉT M5 • Chỉ nến đã đóng")
+            showStatus("ĐANG QUÉT NẾN M5 • Binance Demo")
             trend=retryRead("Quét nến M5"){scanTrend(market)}
-            if(trend==0){showStatus("M5 chưa có hướng • Quét lại sau 15 giây");delay(15000)}
+            if(trend==0){showStatus("M5 chưa có hướng • quét lại sau 15 giây");delay(15000)}
         }
     }
     if(stopRequested||(closeRequested&&checkpoint==null)){showStatus("ĐÃ DỪNG • Không mở lệnh");return}
-    val anchor=checkpoint?.engine?.anchor ?: if(scripted)BigDecimal("100000") else retryRead("Lấy giá"){market.price()}
-    val engine=checkpoint?.engine ?: Grid40Engine(anchor,step,sizes,2,p.getBoolean("g40every",false)).apply{directionAtStart(trend)}
+    val anchor=checkpoint?.engine?.anchor ?: retryRead("Lấy giá BTCUSDT"){market.price()}
+    val engine=checkpoint?.engine ?: Grid40Engine(anchor,step,sizes,2,config.everyCell,trail).apply{directionAtStart(trend)}
     val sessionStart=checkpoint?.sessionStart ?: System.currentTimeMillis()
-    if(checkpoint!=null){
-        showStatus("ĐÃ KHÔI PHỤC • cấu hình, phiên lưới và vị thế đã đối chiếu")
-        alert("BTC Grid 40 • Khôi phục phiên","Tiếp tục từ ô "+cellName(engine.lastCell)+", không đặt lại lệnh cũ.")
-    }else if(!scripted){
-        val side=if(trend>0)"LONG" else "SHORT"
-        alert("Tín hiệu M5 • "+side,"Nến M5 đã đóng. Chờ giá đến ô "+(if(trend>0)"+1" else "-1")+" để mở lệnh.")
-    }
-    val mode=if(scripted)"KIỂM THỬ" else if(ordersEnabled)"DEMO API" else "MÔ PHỎNG"
-    val track=listOf(0,1,2,3,4,5,4,3,2,1,0,-1,-2,-3,-4,-5,-4,-3,-2,-1,0,1,2,3,4,5,4,3,2,1,0,-1,-2,-3,-4,-5,-4,-3,-2,-1,0,1)
-    var trackIndex=checkpoint?.trackIndex ?: 0
+    var peak=checkpoint?.peak
+    var net:BigDecimal?=null
     var price=anchor
-    var lastEvent=if(checkpoint!=null)"Đã khôi phục phiên" else "Chưa có lệnh"
     var nextPnlCheck=0L
-    var net=BigDecimal.ZERO
-    fun persist(pending:Boolean=false){
-        val edit=p.edit().putString(Grid40Store.CHECKPOINT,Grid40Checkpoint(engine,config,sessionStart,trackIndex).encode())
-        if(api!=null)edit.putBoolean(Grid40Store.PENDING,pending)
-            .putBoolean("g40unresolved",pending||engine.expected("LONG").signum()!=0||engine.expected("SHORT").signum()!=0)
-        check(edit.commit()){"Không lưu được trạng thái phiên; dừng trước khi gửi lệnh tiếp theo"}
+    var lastEvent=if(checkpoint!=null)"Đã khôi phục phiên" else "Chờ giá đến ô đầu tiên"
+    if(checkpoint==null){
+        alert("TÍN HIỆU M5 • "+if(trend>0)"LONG" else "SHORT","BTCUSDT Demo • Chờ giá đến ô "+if(trend>0)"+1" else "-1")
+        statusPrefs().edit().remove("pnl").remove("peak").remove("floor").putString("history","").apply()
     }
-    persist()
+    fun persist(pending:Boolean=false){
+        check(p.edit().putString(Grid40Store.CHECKPOINT,Grid40Checkpoint(engine,config,sessionStart,stops.toMap(),peak).encode())
+            .putBoolean(Grid40Store.PENDING,pending)
+            .putBoolean("g40unresolved",pending||stops.isNotEmpty()||engine.expected("LONG").signum()!=0||engine.expected("SHORT").signum()!=0)
+            .commit()){"Không lưu được trạng thái an toàn"}
+    }
+    fun cancelFlatBackup(side:String){
+        if(engine.expected(side).signum()==0)stops[side]?.let{api.cancelBackup(it.id);stops.remove(side)}
+    }
     fun execute(sig:GridSignal){
-        // Journal before each potentially non-idempotent Demo POST. Recovery stops on an uncertain fill.
-        val requestedQty=if(api==null)null else if(sig.action=="OPEN")api.quantityFor(sig.size,price) else engine.legs.first{it.cell==sig.cell&&it.state=="OPEN"}.quantity
-        if(api!=null)persist(true)
-        val fill=if(sig.action=="OPEN"){
-            if(api!=null){
-                api.openQty(sig.side,requestedQty!!)
-            }else GridFill(price,sig.size.divide(price,16,RoundingMode.DOWN))
-        }else{
-            val leg=engine.legs.first{it.cell==sig.cell&&it.state=="OPEN"}
-            if(api!=null)api.closeLeg(sig.side,leg.quantity) else GridFill(price,leg.quantity)
+        val opening=sig.action=="OPEN"
+        val prior=engine.expected(sig.side)
+        val qty=if(opening)api.quantityFor(sig.size,price) else engine.legs.first{it.cell==sig.cell&&it.state=="OPEN"}.quantity
+        if(opening)check((prior.signum()==0)==(stops[sig.side]==null)){"SL dự phòng không khớp trước khi mở"}
+        persist(true)
+        val fill=if(opening)api.openQty(sig.side,qty) else api.closeLeg(sig.side,qty)
+        engine.commit(sig,fill.price,fill.qty)
+        if(opening&&prior.signum()==0){
+            val leg=engine.legs.last()
+            val id="sm_"+UUID.randomUUID().toString().replace("-","").take(26)
+            // The market order is confirmed. Do not admit another position until Binance confirms the stop.
+            try{stops[sig.side]=api.newBackup(sig.side,engine.backupPrice(leg),id)}
+            catch(e:Exception){
+                // Best-effort flatten only the just-opened side; never blindly resend an uncertain order.
+                try{
+                    api.verify(engine)
+                    val f=api.closeLeg(sig.side,leg.quantity)
+                    engine.commit(GridSignal("CLOSE",leg.cell,leg.side,leg.sizeUsdt),f.price,f.qty)
+                    api.cancelBackup(id)
+                    persist()
+                }catch(_:Exception){ /* Keep pending journal so recovery fails closed. */ }
+                error("Không xác nhận được SL dự phòng Binance; bot dừng. Kiểm tra vị thế và lệnh điều kiện. "+e.message)
+            }
         }
-        engine.commit(sig,fill.price,fill.qty,api==null)
+        if(!opening)cancelFlatBackup(sig.side)
         persist()
-        lastEvent=(if(sig.action=="OPEN")"MỞ " else "ĐÓNG ")+sig.side+" "+cellName(sig.cell)+" @ "+fmt(fill.price)
-        if(sig.action=="OPEN")alert("VÀO LỆNH "+sig.side+" "+cellName(sig.cell),"$mode | BTCUSDT @ "+fmt(fill.price)+" | "+sig.size+" USDT")
+        nextPnlCheck=0L
+        lastEvent=(if(opening)"MỞ " else "ĐÓNG ")+sig.side+" "+cellName(sig.cell)+" @ "+fmt(fill.price)
+        if(opening)alert("VÀO LỆNH "+sig.side+" "+cellName(sig.cell),"Binance DEMO • BTCUSDT @ "+fmt(fill.price)+" • SL sàn "+fmt(stops[sig.side]!!.trigger))
         val old=statusPrefs().getString("history","")?:""
         statusPrefs().edit().putString("history",(lastEvent+"\n"+old).take(3000)).apply()
     }
+    fun reconcileServer(){
+        val quantities=api.quantities()
+        for(side in listOf("LONG","SHORT")){
+            val expected=engine.expected(side)
+            val actual=quantities[side]?:BigDecimal.ZERO
+            if(expected.compareTo(actual)==0)continue
+            check(actual.signum()==0&&expected.signum()>0&&stops[side]!=null){"Vị thế $side không khớp; dừng an toàn"}
+            val backup=stops[side]!!
+            val fill=api.confirmBackupFill(backup.id,side,expected)
+            for(leg in engine.legs.filter{it.side==side&&it.state=="OPEN"})
+                engine.commit(GridSignal("CLOSE",leg.cell,side,leg.sizeUsdt),fill.price,leg.quantity)
+            stops.remove(side)
+            lastEvent="SL BINANCE ĐÃ KHỚP "+side+" @ "+fmt(fill.price)
+            val old=statusPrefs().getString("history","")?:""
+            statusPrefs().edit().putString("history",(lastEvent+"\n"+old).take(3000)).apply()
+            nextPnlCheck=0L;persist()
+            alert("SL DỰ PHÒNG ĐÃ KHỚP",lastEvent)
+        }
+        api.verify(engine,lev);api.verifyBackups(engine,stops)
+    }
     fun closeOwned(){
         check(p.edit().putBoolean(Grid40Store.CLOSING,true).commit()){"Không lưu được yêu cầu đóng"}
-        api?.verify(engine)
+        reconcileServer()
         for(leg in engine.legs.filter{it.state=="OPEN"})execute(GridSignal("CLOSE",leg.cell,leg.side,leg.sizeUsdt))
-        api?.verify(engine)
-        persist()
+        api.verify(engine);api.verifyBackups(engine,stops);persist()
     }
-    if(checkpoint==null)statusPrefs().edit().putString("history","").apply()
+    if(checkpoint!=null){retryRead("Đối chiếu cấu hình, vị thế và SL dự phòng"){reconcileServer()};alert("ĐÃ KHÔI PHỤC","Cấu hình, vị thế và SL dự phòng Binance đã đối chiếu.")}
+    persist()
     while(currentCoroutineContext().isActive){
-        if(stopRequested){showStatus("ĐÃ DỪNG • Vị thế còn mở cần theo dõi hoặc đóng thủ công");break}
-        if(scripted) price=engine.gridPrice(track[trackIndex.coerceAtMost(track.lastIndex)])
-        else price=retryRead("Lấy giá BTCUSDT"){market.price()}
-        if(api!=null){
-            retryRead("Đối chiếu vị thế"){api.verify(engine)}
-            if(System.currentTimeMillis()>=nextPnlCheck||closeRequested){
-                net=retryRead("Tính P/L"){api.netPnl(sessionStart)}
-                nextPnlCheck=System.currentTimeMillis()+5000
-            }
-        }else net=engine.pnl(price)
-        val guard=(profit.signum()>0&&net>=profit)||net<=loss.negate()
-        if(closeRequested||guard){
+        if(stopRequested){showStatus("ĐÃ DỪNG • SL dự phòng trên sàn vẫn còn với vị thế mở");break}
+        price=retryRead("Lấy giá BTCUSDT"){market.price()}
+        statusPrefs().edit().putString("price",fmt(price)).putLong("quoteTime",System.currentTimeMillis()).apply()
+        retryRead("Đối chiếu vị thế và lệnh SL"){reconcileServer()}
+        if(System.currentTimeMillis()>=nextPnlCheck||closeRequested){
+            net=retryRead("P/L từ Binance"){api.netPnl(sessionStart)}
+            val n=net!!
+            if(peak==null||n>peak!!)peak=n
+            nextPnlCheck=System.currentTimeMillis()+6000
+            persist()
+        }
+        val current=net
+        val trailing=current!=null&&peak!=null&&Grid30ProfitGuard.tripped(current,peak!!,activation,giveback)
+        val fixed=current!=null&&((profit.signum()>0&&current>=profit)||current<=loss.negate())
+        if(closeRequested||fixed||trailing){
             closeOwned()
-            net=if(api!=null)retryRead("P/L sau đóng"){api.netPnl(sessionStart)} else engine.pnl(price)
-            showStatus("ĐÃ ĐÓNG LONG + SHORT • "+(if(closeRequested)"Thủ công" else "TP/SL tổng")+" | P/L "+fmt(net)+" USDT")
+            val final=retryRead("P/L sau đóng"){api.netPnl(sessionStart)}
+            statusPrefs().edit().putString("pnl",fmt(final)).putString("legs","LONG 0 | SHORT 0").putString("serverStop","Không có vị thế").apply()
+            showStatus("ĐÃ ĐÓNG HAI CHIỀU • "+(if(closeRequested)"Thủ công" else if(trailing)"Bảo vệ lợi nhuận tổng" else "TP/SL tổng")+" | P/L "+fmt(final)+" USDT")
             break
         }
         val plan=engine.plan(price,!paused)
@@ -246,20 +286,19 @@ class Grid40Service:Service(){
             execute(sig)
         }
         engine.observed(price)
-        if(api==null)net=engine.pnl(price)
         persist()
-        statusPrefs().edit().putString("price",fmt(price)).putString("anchor",fmt(anchor)).putString("pnl",fmt(net))
-            .putString("cell",cellName(engine.level(price))).putString("legs","LONG "+engine.legs.count{it.side=="LONG"&&it.state=="OPEN"}+" | SHORT "+engine.legs.count{it.side=="SHORT"&&it.state=="OPEN"})
-            .putString("gridPrices",(-20..20).joinToString("|"){fmt(engine.gridPrice(it))}).apply()
+        val localStops=engine.legs.filter{it.state=="OPEN"}.joinToString(" | "){it.side+" "+cellName(it.cell)+": "+fmt(engine.trailingPrice(it))}
+        val serverStops=stops.entries.joinToString(" | "){it.key+": "+fmt(it.value.trigger)}
+        statusPrefs().edit().putString("anchor",fmt(anchor)).putString("cell",cellName(engine.level(price)))
+            .putString("pnl",current?.let{fmt(it)}?:"—").putString("peak",peak?.let{fmt(it)}?:"—")
+            .putString("floor",if(activation.signum()>0&&peak!=null&&peak!!>=activation)fmt(peak!!-giveback) else "Chưa kích hoạt")
+            .putString("serverStop",serverStops.ifBlank{"Không có vị thế"}).putString("localStops",localStops.ifBlank{"—"})
+            .putString("legs","LONG "+engine.legs.count{it.side=="LONG"&&it.state=="OPEN"}+" | SHORT "+engine.legs.count{it.side=="SHORT"&&it.state=="OPEN"})
+            .putString("gridPrices",(-15..15).joinToString("|"){fmt(engine.gridPrice(it))}).apply()
         val state=if(paused)"TẠM DỪNG MỞ LỆNH" else if(engine.exhausted)"HẾT 2 LƯỢT MỖI CHIỀU" else "ĐANG HOẠT ĐỘNG"
-        showStatus("$state • $mode • lượt ${engine.phase}/4 • ô ${cellName(engine.level(price))}\nP/L tổng ${fmt(net)} USDT | $lastEvent")
-        if(engine.exhausted&&engine.legs.none{it.state=="OPEN"}){showStatus("HOÀN THÀNH 2 LƯỢT MỖI CHIỀU • P/L tổng "+fmt(net)+" USDT");break}
-        if(scripted&&!paused){
-            if(trackIndex==track.lastIndex){closeOwned();showStatus("KIỂM THỬ HOÀN TẤT • P/L "+fmt(engine.pnl(price))+" USDT");break}
-            trackIndex++
-            persist()
-        }
-        delay(2000)
+        showStatus("$state • DEMO • lượt ${engine.phase}/4 • ô ${cellName(engine.level(price))}\n$lastEvent")
+        if(engine.exhausted&&engine.legs.none{it.state=="OPEN"}){showStatus("HOÀN THÀNH 2 LƯỢT MỖI CHIỀU");break}
+        delay(3000)
     }
  }
  private fun scanTrend(api:GridDemoApi):Int{
@@ -274,7 +313,7 @@ class Grid40Service:Service(){
  override fun onTimeout(startId:Int,fgsType:Int){showStatus("Android giới hạn thời gian chạy nền • Mở ứng dụng để khôi phục");alert("BOT cần khôi phục","Android đã giới hạn dịch vụ. Mở ứng dụng để tiếp tục.");stopSelf()}
 }
 
-private class GridDemoApi(private val key:String,secret:String){
+internal class GridDemoApi(private val key:String,secret:String){
  private val base="https://demo-fapi.binance.com"
  private val http=OkHttpClient.Builder().retryOnConnectionFailure(false).callTimeout(12,TimeUnit.SECONDS).build()
  private val secretBytes=secret.toByteArray()
@@ -284,6 +323,7 @@ private class GridDemoApi(private val key:String,secret:String){
  private var qstep=BigDecimal("0.001")
  private var minQty=BigDecimal("0.001")
  private var minNot=BigDecimal.ZERO
+ private var tickSize=BigDecimal.ZERO
  private fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
  private fun request(path:String):String{
     http.newCall(Request.Builder().url(base+path).get().build()).execute().use{
@@ -319,14 +359,16 @@ private class GridDemoApi(private val key:String,secret:String){
         val f=filters.getJSONObject(i)
         when(f.optString("filterType")){
             "MARKET_LOT_SIZE"->{qstep=BigDecimal(f.getString("stepSize"));minQty=BigDecimal(f.getString("minQty"))}
+            "PRICE_FILTER"->tickSize=BigDecimal(f.getString("tickSize"))
             "MIN_NOTIONAL"->minNot=BigDecimal(f.optString("notional","0"))
             "NOTIONAL"->minNot=minNot.max(BigDecimal(f.optString("minNotional","0")))
         }
     }
     require(JSONObject(signed("GET","/fapi/v1/positionSide/dual")).optBoolean("dualSidePosition")){"Cần bật Hedge Mode trong Demo"}
+    check(tickSize.signum()>0&&qstep.signum()>0){"Không xác định được bước giá hoặc khối lượng Binance"}
     check(openOrders().length()==0){"BTCUSDT Demo còn lệnh chờ; kiểm tra trước khi tiếp tục"}
     if(!recovering){
-        check(positions().length()==0){"BTCUSDT Demo phải không có vị thế trước khi chạy"}
+        check(positions().length()==0&&openAlgoOrders().length()==0){"BTCUSDT Demo phải không có vị thế hoặc lệnh điều kiện trước khi chạy"}
         signed("POST","/fapi/v1/leverage",listOf("symbol" to symbol,"leverage" to lev.toString()))
     }
  }
@@ -340,6 +382,73 @@ private class GridDemoApi(private val key:String,secret:String){
     return output
  }
  fun openOrders()=JSONArray(signed("GET","/fapi/v1/openOrders",listOf("symbol" to symbol)))
+ fun openAlgoOrders()=JSONArray(signed("GET","/fapi/v1/openAlgoOrders",listOf("symbol" to symbol)))
+ fun quantities():Map<String,BigDecimal>{
+    val out=mutableMapOf("LONG" to BigDecimal.ZERO,"SHORT" to BigDecimal.ZERO)
+    val a=positions()
+    for(i in 0 until a.length()){val p=a.getJSONObject(i);val side=p.getString("positionSide")
+        out[side]=(out[side]?:BigDecimal.ZERO)+BigDecimal(p.getString("positionAmt")).abs()}
+    return out
+ }
+ fun confirmBackupFill(id:String,side:String,expected:BigDecimal):GridFill{
+    val a=JSONObject(signed("GET","/fapi/v1/algoOrder",listOf("clientAlgoId" to id)))
+    check(a.optString("clientAlgoId")==id&&a.optString("symbol")==symbol&&a.optString("positionSide")==side){"SL điều kiện không khớp"}
+    val orderId=a.optString("actualOrderId","")
+    require(orderId.toLongOrNull()?.let{it>0}==true){"SL chưa có mã lệnh khớp; kiểm tra Binance"}
+    val o=JSONObject(signed("GET","/fapi/v1/order",listOf("symbol" to symbol,"orderId" to orderId)))
+    check(o.optString("status")=="FILLED"&&o.optString("positionSide")==side&&o.optString("side")== (if(side=="LONG")"SELL" else "BUY")){"Chưa xác nhận toàn bộ SL"}
+    val f=fill(o)
+    check(f.qty.compareTo(expected)==0){"Khối lượng SL không khớp phiên; dừng an toàn"}
+    return f
+ }
+ fun newBackup(side:String,raw:BigDecimal,id:String):BackupStop{
+    require(tickSize.signum()>0)
+    val trigger=raw.divide(tickSize,0,if(side=="LONG")RoundingMode.DOWN else RoundingMode.UP).multiply(tickSize)
+    require(trigger.signum()>0){"Giá SL dự phòng không hợp lệ"}
+    val params=listOf("algoType" to "CONDITIONAL","symbol" to symbol,"side" to if(side=="LONG")"SELL" else "BUY",
+        "positionSide" to side,"type" to "STOP_MARKET","triggerPrice" to trigger.stripTrailingZeros().toPlainString(),
+        "workingType" to "CONTRACT_PRICE","closePosition" to "true","clientAlgoId" to id)
+    val result=try{JSONObject(signed("POST","/fapi/v1/algoOrder",params))}
+        catch(e:Exception){
+            // A timeout is not a rejection. Read the existing ID; never repeat a POST blindly.
+            val a=openAlgoOrders()
+            (0 until a.length()).map{a.getJSONObject(it)}.firstOrNull{it.optString("clientAlgoId")==id}?:throw e
+        }
+    check(result.optString("clientAlgoId")==id&&result.optString("algoStatus")=="NEW"){"SL dự phòng chưa được Binance xác nhận"}
+    return BackupStop(id,trigger)
+ }
+ fun cancelBackup(id:String){
+    require(id.startsWith("sm_")){"Không hủy lệnh ngoài SUPPER MAN"}
+    try{signed("DELETE","/fapi/v1/algoOrder",listOf("clientAlgoId" to id))}
+    catch(e:Exception){
+        val a=openAlgoOrders()
+        if((0 until a.length()).any{a.getJSONObject(it).optString("clientAlgoId")==id})throw e
+    }
+    val a=openAlgoOrders()
+    check((0 until a.length()).none{a.getJSONObject(it).optString("clientAlgoId")==id}){"SL dự phòng còn tồn tại"}
+ }
+ fun cancelOurBackups(){
+    val a=openAlgoOrders()
+    for(i in 0 until a.length()){
+        val id=a.getJSONObject(i).optString("clientAlgoId")
+        if(id.startsWith("sm_"))cancelBackup(id)
+    }
+ }
+ fun verifyBackups(engine:Grid40Engine,stops:Map<String,BackupStop>){
+    val a=openAlgoOrders()
+    val remote=(0 until a.length()).map{a.getJSONObject(it)}
+    check(remote.size==stops.size){"Lệnh điều kiện thay đổi hoặc SL dự phòng đã kích hoạt; dừng để đối chiếu"}
+    for(side in listOf("LONG","SHORT")){
+        val active=engine.expected(side).signum()>0
+        val stop=stops[side]
+        check(active==(stop!=null)){"Vị thế $side không có SL dự phòng khớp"}
+        if(stop!=null)check(remote.any{
+            it.optString("clientAlgoId")==stop.id && it.optString("positionSide")==side &&
+            it.optString("orderType")=="STOP_MARKET" && it.optBoolean("closePosition") &&
+            BigDecimal(it.optString("triggerPrice","0")).compareTo(stop.trigger)==0
+        }){"SL dự phòng $side không khớp Binance"}
+    }
+ }
  fun pnl():BigDecimal{
     val a=positions();var total=BigDecimal.ZERO
     for(i in 0 until a.length())total+=BigDecimal(a.getJSONObject(i).optString("unRealizedProfit","0"))
@@ -352,7 +461,7 @@ private class GridDemoApi(private val key:String,secret:String){
     return qty
  }
  private fun order(side:String,positionSide:String,q:BigDecimal):JSONObject{
-    val id="g40"+UUID.randomUUID().toString().replace("-","").take(26)
+    val id="sm_"+UUID.randomUUID().toString().replace("-","").take(26)
     val params=listOf("symbol" to symbol,"side" to side,
         "positionSide" to positionSide,"type" to "MARKET","quantity" to q.stripTrailingZeros().toPlainString(),
         "newOrderRespType" to "RESULT","newClientOrderId" to id)

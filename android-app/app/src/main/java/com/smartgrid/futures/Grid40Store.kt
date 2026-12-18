@@ -17,17 +17,19 @@ import java.security.MessageDigest
 // No serialized data is imported from a network, file picker or external app.
 data class Grid40Config(
     val step:BigDecimal,val sizes:Map<Int,BigDecimal>,val loss:BigDecimal,val profit:BigDecimal,
-    val leverage:Int,val everyCell:Boolean,val mode:String,val apiFingerprint:String
+    val leverage:Int,val everyCell:Boolean,val mode:String,val apiFingerprint:String,
+    val trailCells:Int,val activation:BigDecimal,val giveback:BigDecimal
 ):Serializable {
     companion object{
         fun fingerprint(key:String,secret:String):String=Base64.getEncoder().encodeToString(
             MessageDigest.getInstance("SHA-256").digest((key+"\u0000"+secret).toByteArray(Charsets.UTF_8)))
     }
 }
-data class Grid40Checkpoint(val engine:Grid40Engine,val config:Grid40Config,val sessionStart:Long,val trackIndex:Int=0):Serializable {
+data class BackupStop(val id:String,val trigger:BigDecimal):Serializable
+ data class Grid40Checkpoint(val engine:Grid40Engine,val config:Grid40Config,val sessionStart:Long,val stops:Map<String,BackupStop>,val peak:BigDecimal?):Serializable {
     fun verifyConfig(expected:Grid40Config){
         check(config==expected && engine.stepPct==expected.step && engine.sizes==expected.sizes &&
-            engine.everyCell==expected.everyCell && engine.allowedRounds==2){"Cấu hình đã thay đổi so với phiên lưu. Không tự mở lệnh."}
+            engine.everyCell==expected.everyCell && engine.trailCells==expected.trailCells && engine.allowedRounds==2){"Cấu hình đã thay đổi so với phiên lưu. Không tự mở lệnh."}
     }
     fun encode():String {
         val bytes=ByteArrayOutputStream()
@@ -42,12 +44,12 @@ data class Grid40Checkpoint(val engine:Grid40Engine,val config:Grid40Config,val 
     }
 }
 object Grid40Store {
-    const val ACTIVE="g40active22"
-    const val CHECKPOINT="g40checkpoint22"
-    const val PENDING="g40pending22"
-    const val PAUSED="g40paused22"
-    const val CLOSING="g40closing22"
-    const val AUTORESTART="g40autorestart22"
+    const val ACTIVE="g40active30"
+    const val CHECKPOINT="g40checkpoint30"
+    const val PENDING="g40pending30"
+    const val PAUSED="g40paused30"
+    const val CLOSING="g40closing30"
+    const val AUTORESTART="g40autorestart30"
     fun prefs(context:Context):SharedPreferences {
         val m=MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         return EncryptedSharedPreferences.create(context,"smartgrid_secure",m,

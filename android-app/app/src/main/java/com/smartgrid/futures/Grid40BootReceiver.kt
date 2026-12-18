@@ -27,7 +27,7 @@ class Grid40BootReceiver:BroadcastReceiver(){
             val open=PendingIntent.getActivity(context,22,Intent(context,Grid40Activity::class.java).putExtra("recover",true),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             nm.notify(4022,NotificationCompat.Builder(context,"grid40_entry")
-                .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("BTC Grid 40 • Có phiên cần khôi phục")
+                .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("SUPPER MAN • Có phiên cần khôi phục")
                 .setContentText("Chạm để mở ứng dụng và đối chiếu vị thế trước khi chạy tiếp.")
                 .setContentIntent(open).setAutoCancel(true).build())
         }catch(_:Exception){ /* Require manual opening if encrypted storage is unavailable. */ }

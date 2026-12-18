@@ -6,11 +6,11 @@ android {
     namespace = "com.smartgrid.futures"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.smartgrid.futures.grid40demo"
+        applicationId = "com.smartgrid.futures.supperman"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.2-demo-m5"
+        versionCode = 1
+        versionName = "3.0-demo"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
