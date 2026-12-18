@@ -29,6 +29,7 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
         require(allowedRounds in 1..2)
     }
     val legs = mutableListOf<GridLeg>()
+    val finishedCells = mutableSetOf<Int>()
     val openedCount = mutableMapOf<Int,Int>()
     var initialDirection = 0
     var maxPositiveCell = 0
@@ -60,6 +61,7 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
             for (cell in path) {
                 val money = sizes[cell] ?: BigDecimal.ZERO
                 if (money >= BigDecimal("6") && (openedCount[cell] ?: 0) < allowedRounds
+                    && cell !in finishedCells
                     && legs.none { it.cell == cell && it.state == "OPEN" }) {
                     signals.add(GridSignal("OPEN",cell,if(cell>0)"LONG" else "SHORT",money))
                 }
@@ -72,7 +74,7 @@ class Grid40Engine(val anchor: BigDecimal, val stepPct: BigDecimal, val sizes: M
             legs.add(GridLeg(signal.cell,signal.side,executedPrice,signal.size,qty))
             openedCount[signal.cell] = (openedCount[signal.cell] ?: 0)+1
         } else {
-            legs.firstOrNull { it.cell == signal.cell && it.side == signal.side && it.state == "OPEN" }?.state = "CLOSED"
+            legs.firstOrNull { it.cell == signal.cell && it.side == signal.side && it.state == "OPEN" }?.let { it.state = "CLOSED"; finishedCells.add(signal.cell) }
         }
     }
     fun observed(price: BigDecimal) {
