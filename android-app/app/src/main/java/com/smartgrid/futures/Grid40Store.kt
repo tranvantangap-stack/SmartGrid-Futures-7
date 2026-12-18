@@ -52,6 +52,7 @@ object Grid40Store {
     const val AUTORESTART="g40autorestart30"
     const val SELECTED_PAIR="smSelectedPair"
     const val SESSION_PAIR="smSessionPair"
+    const val PENDING_ID="smPendingOrderId"
     fun locked(p:SharedPreferences)=!p.getString(ACTIVE,"").isNullOrBlank()||p.getBoolean(PENDING,false)||p.getBoolean("g40unresolved",false)
     fun tradeSymbol(p:SharedPreferences)=DemoPairs.selectedForSession(p.getString(SELECTED_PAIR,DemoPairs.BTC)?:DemoPairs.BTC,p.getString(SESSION_PAIR,null),locked(p))
     fun prefs(context:Context):SharedPreferences {
@@ -62,7 +63,7 @@ object Grid40Store {
     }
     fun clear(p:SharedPreferences) {
         val ed=p.edit().remove(ACTIVE).remove(CHECKPOINT).remove(PAUSED).remove(CLOSING)
-        if(!p.getBoolean(PENDING,false)&&!p.getBoolean("g40unresolved",false))ed.remove(SESSION_PAIR)
+        if(!p.getBoolean(PENDING,false)&&!p.getBoolean("g40unresolved",false))ed.remove(SESSION_PAIR).remove(PENDING_ID)
         check(ed.commit()){"Không lưu được trạng thái dừng"}
     }
 }

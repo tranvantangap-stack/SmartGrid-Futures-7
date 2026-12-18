@@ -111,7 +111,9 @@ class Grid40Service:Service(){
             if(action==CHECK||action==EMERGENCY){
                 val symbol=Grid40Store.tradeSymbol(p)
                 if(action==EMERGENCY)check(intent?.getStringExtra("confirmedPair")==symbol){"Cặp đã thay đổi; xác nhận đóng lại"}
-                val api=GridDemoApi(p.getString("key","")?:"",p.getString("secret","")?:"",symbol)
+                val api=GridDemoApi(p.getString("key","")?:"",p.getString("secret","")?:"",symbol){id->
+                    check(p.edit().putString(Grid40Store.PENDING_ID,id).commit()){"Không lưu được mã lệnh đang gửi"}
+                }
                 if(action==CHECK){
                     val steps=mutableListOf<String>()
                     api.checkConnection { step ->
@@ -124,8 +126,12 @@ class Grid40Service:Service(){
                 }else{
                     api.checkConnection()
                     check(p.edit().putString(Grid40Store.SESSION_PAIR,symbol).putBoolean(Grid40Store.PENDING,true).putBoolean("g40unresolved",true).commit()){"Không lưu được yêu cầu đóng"}
-                    api.closeAll();api.cancelOurBackups();check(p.edit().putBoolean("g40unresolved",false).putBoolean(Grid40Store.PENDING,false).commit()){"Không lưu được kết quả đóng"};Grid40Store.clear(p)
-                    showStatus("ĐÃ ĐÓNG toàn bộ $symbol Demo; kiểm tra lệnh chờ trên Binance.")
+                    check(api.openOrders().length()==0){"$symbol còn lệnh thường đang chờ. Hủy/xác nhận lệnh trên Binance Demo trước khi đóng khẩn cấp."}
+                    api.closeAll();api.cancelOurBackups()
+                    check(api.positions().length()==0&&api.openOrders().length()==0&&api.openAlgoOrders().length()==0){"$symbol vẫn còn vị thế hoặc lệnh chờ. Kiểm tra Binance Demo; chưa mở lại."}
+                    check(p.edit().putBoolean("g40unresolved",false).putBoolean(Grid40Store.PENDING,false).remove(Grid40Store.PENDING_ID).commit()){"Không lưu được kết quả đóng"};Grid40Store.clear(p)
+                    statusPrefs().edit().remove("pnl").remove("peak").remove("floor").putString("legs","LONG 0 | SHORT 0 (đã đối chiếu sàn)").putString("serverStop","Không có vị thế/lệnh chờ").putString("localStops","—").apply()
+                    showStatus("ĐÃ XÁC NHẬN $symbol Demo • Không còn vị thế và lệnh chờ.")
                 }
             }else{
                 runGrid(recovering)
@@ -135,7 +141,9 @@ class Grid40Service:Service(){
         catch(e:Exception){
             // A pending or externally modified position must never trigger a fresh session automatically.
             if(action in starts)p.edit().remove(Grid40Store.ACTIVE).commit()
-            val message="BỊ LỖI — NGỪNG MỞ LỆNH: "+(e.message?:"Không rõ lỗi")+" | Kiểm tra vị thế Demo."
+            val unresolved=p.getBoolean(Grid40Store.PENDING,false)||p.getBoolean("g40unresolved",false)
+            if(unresolved)statusPrefs().edit().remove("pnl").putString("legs","VỊ THẾ CHƯA XÁC NHẬN • Kiểm tra sàn").putString("serverStop","CHƯA XÁC NHẬN").apply()
+            val message="BỊ LỖI — NGỪNG MỞ LỆNH: "+(e.message?:"Không rõ lỗi")+if(unresolved)" | CÓ THỂ ĐÃ KHỚP LỆNH. Kiểm tra vị thế và lệnh chờ Demo." else " | Kiểm tra vị thế Demo."
             if(action==CHECK){
                 val diag=statusPrefs().getString("authDiag","").orEmpty()
                 statusPrefs().edit().putString("authDiag",diag+"\n✗ "+(e.message?:"Không rõ lỗi")).apply()
@@ -176,7 +184,9 @@ class Grid40Service:Service(){
     val key=p.getString("key","")?:"";val secret=p.getString("secret","")?:""
     require(key.isNotBlank()&&secret.isNotBlank()){"Chưa lưu API Demo"}
     val symbol=Grid40Store.tradeSymbol(p)
-    val api=GridDemoApi(key,secret,symbol)
+    val api=GridDemoApi(key,secret,symbol){id->
+        check(p.edit().putString(Grid40Store.PENDING_ID,id).commit()){"Không lưu được mã lệnh đang gửi"}
+    }
     val market=GridDemoApi("","",symbol)
     val config=Grid40Config(step,sizes,loss,profit,lev,p.getBoolean("g40every",false),DemoPairs.configMode(START_DEMO,symbol),
        Grid40Config.fingerprint(key,secret),trail,activation,giveback)
@@ -210,10 +220,11 @@ class Grid40Service:Service(){
         statusPrefs().edit().remove("pnl").remove("peak").remove("floor").putString("history","").apply()
     }
     fun persist(pending:Boolean=false){
-        check(p.edit().putString(Grid40Store.CHECKPOINT,Grid40Checkpoint(engine,config,sessionStart,stops.toMap(),peak).encode())
+        val ed=p.edit().putString(Grid40Store.CHECKPOINT,Grid40Checkpoint(engine,config,sessionStart,stops.toMap(),peak).encode())
             .putBoolean(Grid40Store.PENDING,pending)
             .putBoolean("g40unresolved",pending||stops.isNotEmpty()||engine.expected("LONG").signum()!=0||engine.expected("SHORT").signum()!=0)
-            .commit()){"Không lưu được trạng thái an toàn"}
+        if(!pending)ed.remove(Grid40Store.PENDING_ID)
+        check(ed.commit()){"Không lưu được trạng thái an toàn"}
     }
     fun cancelFlatBackup(side:String){
         if(engine.expected(side).signum()==0)stops[side]?.let{api.cancelBackup(it.id);stops.remove(side)}
@@ -335,7 +346,7 @@ class Grid40Service:Service(){
  override fun onTimeout(startId:Int,fgsType:Int){showStatus("Android giới hạn thời gian chạy nền • Mở ứng dụng để khôi phục");alert("BOT cần khôi phục","Android đã giới hạn dịch vụ. Mở ứng dụng để tiếp tục.");stopSelf()}
 }
 
-internal class GridDemoApi(private val key:String,secret:String,private val symbol:String=DemoPairs.BTC){
+internal class GridDemoApi(private val key:String,secret:String,private val symbol:String=DemoPairs.BTC,private val journal:((String)->Unit)?=null){
  init { DemoPairs.requireSymbol(symbol) }
  private val base="https://demo-fapi.binance.com"
  private val http=OkHttpClient.Builder().retryOnConnectionFailure(false).callTimeout(12,TimeUnit.SECONDS).build()
@@ -454,11 +465,10 @@ internal class GridDemoApi(private val key:String,secret:String,private val symb
     check(a.optString("clientAlgoId")==id&&a.optString("symbol")==symbol&&a.optString("positionSide")==side){"SL điều kiện không khớp"}
     val orderId=a.optString("actualOrderId","")
     require(orderId.toLongOrNull()?.let{it>0}==true){"SL chưa có mã lệnh khớp; kiểm tra Binance"}
-    val o=JSONObject(signed("GET","/fapi/v1/order",listOf("symbol" to symbol,"orderId" to orderId)))
-    check(o.optString("symbol")==symbol&&o.optString("status")=="FILLED"&&o.optString("positionSide")==side&&o.optString("side")== (if(side=="LONG")"SELL" else "BUY")){"Chưa xác nhận toàn bộ SL"}
-    val f=fill(o)
-    check(f.qty.compareTo(expected)==0){"Khối lượng SL không khớp phiên; dừng an toàn"}
-    return f
+    val tradeSide=if(side=="LONG")"SELL" else "BUY"
+    val query=listOf("symbol" to symbol,"orderId" to orderId)
+    val o=awaitFilled(null,query,tradeSide,side,expected,null,orderId.toLong())
+    return resolveFill(o,expected,tradeSide,side)
  }
  fun newBackup(side:String,raw:BigDecimal,id:String):BackupStop{
     require(tickSize.signum()>0)
@@ -519,31 +529,86 @@ internal class GridDemoApi(private val key:String,secret:String,private val symb
     require(qty>=minQty && qty*price>=minNot){"Khối lượng $symbol thấp hơn mức tối thiểu sau làm tròn. Tăng USDT ô này; bot không tự tăng."}
     return qty
  }
+ private fun decimal(o:JSONObject,key:String)=o.optString(key,"").toBigDecimalOrNull()
+ private fun matchesOrder(o:JSONObject,side:String,positionSide:String,clientId:String?,orderId:Long?):Boolean =
+    o.optString("symbol")==symbol&&o.optString("side")==side&&o.optString("positionSide")==positionSide&&
+        (clientId==null||o.optString("clientOrderId")==clientId)&&
+        (orderId==null||o.optLong("orderId",-1)==orderId)&&o.optLong("orderId",-1)>0
+ private fun awaitFilled(initial:JSONObject?,query:List<Pair<String,String>>,side:String,positionSide:String,expected:BigDecimal,clientId:String?,orderId:Long?=null):JSONObject {
+    val label=clientId?:orderId?.toString()?:"?"
+    var last=initial
+    var lastError=""
+    for(i in 0..3){
+        if(i>0||last==null){
+            if(i>0)Thread.sleep(300L*i)
+            try{last=JSONObject(signed("GET","/fapi/v1/order",query))}
+            catch(e:Exception){lastError=e.message.orEmpty();continue}
+        }
+        val o=last?:continue
+        if(!matchesOrder(o,side,positionSide,clientId,orderId)){
+            // An incomplete ACK may omit fields. Never accept a mismatched identity.
+            val actual=o.optString("symbol")
+            check(actual.isBlank()||actual==symbol){"Phản hồi sai cặp • $label"}
+            if(clientId!=null)check(o.optString("clientOrderId").let{it.isBlank()||it==clientId}){"Phản hồi sai mã lệnh • $label"}
+            if(orderId!=null)check(o.optLong("orderId",-1).let{it<=0||it==orderId}){"Phản hồi sai orderId • $label"}
+            continue
+        }
+        val executed=decimal(o,"executedQty")
+        val status=o.optString("status")
+        if(status=="FILLED"&&executed!=null&&executed.compareTo(expected)==0)return o
+        if(status in listOf("CANCELED","REJECTED","EXPIRED","EXPIRED_IN_MATCH"))break
+    }
+    error("$symbol mã $label • chưa xác nhận đủ khối lượng $expected; trạng thái "+(last?.optString("status")?:"không rõ")+". Không gửi lại. "+lastError)
+ }
  private fun order(side:String,positionSide:String,q:BigDecimal):JSONObject{
+    require(q.signum()>0)
     val id="sm_"+UUID.randomUUID().toString().replace("-","").take(26)
+    journal?.invoke(id)
     val params=listOf("symbol" to symbol,"side" to side,
         "positionSide" to positionSide,"type" to "MARKET","quantity" to q.stripTrailingZeros().toPlainString(),
         "newOrderRespType" to "RESULT","newClientOrderId" to id)
-    val result=try{JSONObject(signed("POST","/fapi/v1/order",params))}
-    catch(e:Exception){
-        // The POST might have reached Binance. Query the same ID; NEVER blindly resend.
-        try{JSONObject(signed("GET","/fapi/v1/order",listOf("symbol" to symbol,"origClientOrderId" to id)))}
-        catch(_:Exception){error("Không xác nhận được lệnh $id: kiểm tra Binance Demo; không gửi lại. "+e.message)}
+    // Exactly one POST. Unknown outcomes are resolved only through read-only GET requests.
+    var submitError=""
+    val initial=try{JSONObject(signed("POST","/fapi/v1/order",params))}
+        catch(e:Exception){submitError=e.message.orEmpty();null}
+    return try{awaitFilled(initial,listOf("symbol" to symbol,"origClientOrderId" to id),side,positionSide,q,id)}
+        catch(e:Exception){error((e.message?:"Không xác nhận được lệnh $id")+if(submitError.isNotBlank())" | "+submitError else "")}
+ }
+ private fun orderEvidence(o:JSONObject,expected:BigDecimal)=
+    GridFillEvidence.fromOrder(expected,decimal(o,"executedQty"),decimal(o,"avgPrice"),decimal(o,"cumQuote"))
+ private fun resolveFill(initial:JSONObject,expected:BigDecimal,side:String,positionSide:String):GridFill{
+    val orderId=initial.optLong("orderId",-1)
+    val clientId=initial.optString("clientOrderId")
+    check(matchesOrder(initial,side,positionSide,clientId,orderId)&&initial.optString("status")=="FILLED"){"Mã lệnh khớp chưa hợp lệ"}
+    orderEvidence(initial,expected)?.let{return it}
+    var detail=""
+    for(i in 0..3){
+        if(i>0)Thread.sleep(300L*i)
+        // Account executions have their own orderId, symbol, direction, quantity and exact fill price.
+        try{
+            val rows=JSONArray(signed("GET","/fapi/v1/userTrades",listOf("symbol" to symbol,"orderId" to orderId.toString(),"limit" to "1000")))
+            val trades=(0 until rows.length()).map{j->
+                val t=rows.getJSONObject(j)
+                ExecutionTrade(t.getString("symbol"),t.getLong("orderId"),t.getLong("id"),t.getString("side"),t.getString("positionSide"),BigDecimal(t.getString("qty")),BigDecimal(t.getString("price")))
+            }
+            GridFillEvidence.fromTrades(expected,symbol,orderId,side,positionSide,trades)?.let{return it}
+        }catch(e:Exception){detail=e.message.orEmpty()}
+        try{
+            val o=JSONObject(signed("GET","/fapi/v1/order",listOf("symbol" to symbol,"orderId" to orderId.toString())))
+            check(matchesOrder(o,side,positionSide,clientId,orderId)){"Lệnh đọc lại không khớp"}
+            if(o.optString("status")=="FILLED")orderEvidence(o,expected)?.let{return it}
+        }catch(e:Exception){detail=e.message.orEmpty()}
     }
-    check(result.optString("symbol")==symbol&&result.optString("positionSide")==positionSide&&result.optString("side")==side&&result.optString("clientOrderId")==id){"Lệnh phản hồi không đúng cặp/ID/chiều; kiểm tra Binance"}
-    check(result.optString("status")=="FILLED"){"Lệnh $id chưa khớp hoàn toàn; kiểm tra Binance Demo"}
-    val executed=BigDecimal(result.optString("executedQty","0"))
-    check(executed.compareTo(q)==0){"Lệnh $id khớp khác khối lượng yêu cầu"}
-    return result
+    error("$symbol • Lệnh #$orderId đã báo FILLED ($expected), nhưng chưa có giá khớp xác thực. Không gửi lại. Kiểm tra vị thế/SL trên sàn. "+detail)
  }
- private fun fill(o:JSONObject):GridFill{
-    val q=BigDecimal(o.optString("executedQty","0"))
-    val price=BigDecimal(o.optString("avgPrice","0"))
-    require(q.signum()>0&&price.signum()>0){"Không xác nhận được giá/khối lượng khớp"}
-    return GridFill(price,q)
+ fun openQty(side:String,quantity:BigDecimal):GridFill{
+    val direction=if(side=="LONG")"BUY" else "SELL"
+    return resolveFill(order(direction,side,quantity),quantity,direction,side)
  }
- fun openQty(side:String,quantity:BigDecimal)=fill(order(if(side=="LONG")"BUY" else "SELL",side,quantity))
- fun closeLeg(side:String,q:BigDecimal)=fill(order(if(side=="LONG")"SELL" else "BUY",side,q))
+ fun closeLeg(side:String,q:BigDecimal):GridFill{
+    val direction=if(side=="LONG")"SELL" else "BUY"
+    return resolveFill(order(direction,side,q),q,direction,side)
+ }
  fun verify(engine:Grid40Engine,leverage:Int?=null){
     val a=positions()
     if(leverage!=null)for(i in 0 until a.length()){

@@ -126,7 +126,7 @@ class Grid40Activity:Activity(){
         if(s.getBoolean("running",false)&&!Grid40Service.alive)s.edit().putBoolean("running",false).putString("status",if(hasSession())"Phiên lưu đang chờ khôi phục" else "BOT ĐÃ DỪNG").apply()
         val root=col().apply{setPadding(dp(13),dp(10),dp(13),dp(24));setBackgroundColor(bg)}
         add(root,label("SUPPER MAN",32f,gold,true))
-        pairHeader=label("$selectedPair  /  BINANCE FUTURES DEMO  •  V3.2",12f,muted,true);add(root,pairHeader,0,4)
+        pairHeader=label("$selectedPair  /  BINANCE FUTURES DEMO  •  V3.3",12f,muted,true);add(root,pairHeader,0,4)
         val market=section(root,"")
         quoteHeader=label("GIÁ $selectedPair • DEMO",15f,textColor,true);add(market,quoteHeader,0,8)
         quote=label("—",33f,textColor,true);add(market,quote)
@@ -360,7 +360,7 @@ class Grid40Activity:Activity(){
         if(!::status.isInitialized)return
         val st=getSharedPreferences("grid40_status",MODE_PRIVATE)
         val statusText=st.getString("status","Chưa chạy")?:""
-        pairHeader.text="$selectedPair  /  BINANCE FUTURES DEMO  •  V3.2"
+        pairHeader.text="$selectedPair  /  BINANCE FUTURES DEMO  •  V3.3"
         quoteHeader.text="GIÁ $selectedPair • DEMO"
         pairIndicator.text="Đang chọn: $selectedPair"+if(canChangePair())"" else " • Khóa đổi cặp khi còn phiên"
         emergencyButton.text="ĐÓNG KHẨN CẤP $selectedPair DEMO"
@@ -380,7 +380,13 @@ class Grid40Activity:Activity(){
         if(lastQuoteAt>0&&System.currentTimeMillis()-lastQuoteAt>12000){
             quoteTime.text="MẤT KẾT NỐI • Giá cũ";quoteTime.setTextColor(red)
         }
-        startButton.isEnabled=!Grid40Service.alive
+        val uncertain=prefs.getBoolean(Grid40Store.PENDING,false)||(!Grid40Service.alive&&!hasSession()&&prefs.getBoolean("g40unresolved",false))
+        if(uncertain){
+            pnl.text="CHƯA XÁC NHẬN";pnl.setTextColor(red)
+            metrics.text="Có thể đã khớp lệnh • Kiểm tra vị thế $selectedPair trên Binance Demo\n"+(prefs.getString(Grid40Store.PENDING_ID,null)?.let{"Mã lệnh: $it"}?:"Không có mã lệnh lưu từ bản cũ")
+            protection.text="SL dự phòng: CHƯA XÁC NHẬN • Kiểm tra trực tiếp trên sàn"
+        }
+        startButton.isEnabled=!Grid40Service.alive&&!uncertain
         startButton.alpha=if(startButton.isEnabled)1f else 0.65f
     }
     override fun onStart(){
