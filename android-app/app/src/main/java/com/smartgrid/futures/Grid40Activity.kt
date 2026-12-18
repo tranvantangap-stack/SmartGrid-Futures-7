@@ -82,7 +82,7 @@ class Grid40Activity:Activity(){
         val f=EditText(this).apply{
             setSingleLine(true);inputType=input;setText(value);setTextColor(textColor);setHintTextColor(muted)
             textSize=15f;setPadding(dp(10),dp(8),dp(10),dp(8));background=rounded(fieldColor,8,0xff30425a.toInt())
-            selectAllOnFocus=false;minHeight=dp(45)
+            setSelectAllOnFocus(false);minHeight=dp(45)
         };add(parent,f);return f
     }
     private fun showError(e:Exception){
