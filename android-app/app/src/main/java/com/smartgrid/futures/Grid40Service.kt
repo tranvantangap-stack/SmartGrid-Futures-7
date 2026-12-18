@@ -117,7 +117,7 @@ class Grid40Service:Service(){
                     if(paused)break
                     val quantity:BigDecimal
                     if(sig.action=="OPEN"){
-                        if(sig.cell>0 && trend<0 && engine.maxAbsCell==0)continue
+                        if(sig.cell>0 && trend<0 && engine.maxPositiveCell==0 && engine.minNegativeCell==0)continue
                         if(sig.cell<0 && trend>0 && engine.maxAbsCell==0)continue
                         quantity= if(api!=null) api.open(sig.side,sig.size,price) else sig.size.divide(price,8,RoundingMode.DOWN)
                         if(api!=null)hasPlacedOrders=true
